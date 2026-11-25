@@ -63,6 +63,7 @@ test('detailed invoice export includes return product rows with negative quantit
     function getDisplayUserName(name) { return name || ''; }
     ${helperSource}
     this.buildRows = buildHistoryDetailExportRows;
+    this.returnRecords = state.salesReturns;
   `, sandbox);
 
   const orderRows = sandbox.buildRows([{
@@ -133,6 +134,26 @@ test('detailed invoice export includes return product rows with negative quantit
   // SUM(Thành tiền): 1.602.400 (Net revenue after return)
   const excelNetSum = orderRows.reduce((sum, r) => sum + r['Thành tiền'], 0);
   assert.equal(excelNetSum, 1602400);
+
+  // A debt-only return has no cash refund, even though its total credit is positive.
+  sandbox.returnRecords[0].refundAmount = 0;
+  sandbox.returnRecords[0].debtReductionAmount = 592900;
+  const creditRows = sandbox.buildRows([{
+    order: { id: 'HD001', status: 'partially_returned', items: [] },
+    customer: { code: 'KH01', name: 'Đại lý Minh Phát' },
+    rows: [{ 'Thành tiền': 2195300 }]
+  }]);
+  const credit = creditRows.find(row => row['Mã trả hàng'] === 'TH-001');
+  assert.equal(Math.abs(credit['Khách đã trả']), 0);
+  assert.equal(credit['Còn cần thu (COD)'], -592900);
+
+  sandbox.returnRecords[0].refundAmount = 100000;
+  const cashRows = sandbox.buildRows([{
+    order: { id: 'HD001', status: 'partially_returned', items: [] },
+    customer: { code: 'KH01' },
+    rows: [{ 'Thành tiền': 2195300 }]
+  }]);
+  assert.equal(cashRows.find(row => row['Mã trả hàng'] === 'TH-001')['Khách đã trả'], -100000);
 });
 
 test('calculateHistoryFinancialSummary correctly matches net revenue after returns', () => {

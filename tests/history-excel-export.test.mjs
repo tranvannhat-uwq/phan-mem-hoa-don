@@ -5,6 +5,38 @@ import vm from 'node:vm';
 
 const read = relative => fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 
+test('customer history export refuses partial Cloud data and preserves offline lookup', async () => {
+  const service = read('js/services/supabase.js');
+  const source = service.slice(service.indexOf('export async function dbFetchCustomersOrderHistory('))
+    .replace(/^export /gm, '');
+  const localOrder = {
+    id: 'cached-only', customerId: 'customer-1', date: '2026-11-03T00:00:00+07:00',
+    totalPayable: 200, paidAmount: 50, status: 'settled', items: []
+  };
+  let cloudCalls = 0;
+  const context = vm.createContext({
+    isCloudActive: true, supabaseClient: { rpc() {} }, state: { savedOrders: [localOrder] },
+    console: { warn() {} },
+    fetchCustomerOrderWindow: async () => {
+      cloudCalls++;
+      throw new Error('Network interrupted after first page');
+    }
+  });
+  vm.runInContext(source, context);
+  await assert.rejects(
+    context.dbFetchCustomersOrderHistory(['customer-1'], '2026-11-01T00:00:00+07:00', '2026-12-01T00:00:00+07:00'),
+    /Không tải đủ lịch sử đơn hàng từ Cloud/
+  );
+  assert.equal(cloudCalls, 1);
+  context.isCloudActive = false;
+  const offline = await context.dbFetchCustomersOrderHistory(['customer-1'],
+    '2026-11-01T00:00:00+07:00', '2026-12-01T00:00:00+07:00');
+  assert.equal(offline.length, 1);
+  assert.equal(offline[0].id, 'cached-only');
+  assert.equal(offline[0].paidAmount, 50);
+  assert.equal(offline[0].amountDue, 150);
+});
+
 test('history Excel export preserves the visible order date range', () => {
   const customers = read('js/components/customers.js');
   const openStart = customers.indexOf('export function openHistoryOrderExportModal');

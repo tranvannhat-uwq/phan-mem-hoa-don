@@ -5,8 +5,8 @@ import {
   dbCancelSupplierPayment,
   dbCreatePurchase,
   dbRecordSupplierPayment
-} from '../services/supabase.js?v=20261106-customer-cache-v2';
-import { bomGateway } from '../services/bom.js?v=20261106-customer-cache-v2';
+} from '../services/supabase.js?v=20261125-excel-export-v1';
+import { bomGateway } from '../services/bom.js?v=20261125-excel-export-v1';
 
 let pendingPurchaseKey = '';
 let purchaseItemRowSequence = 0;
