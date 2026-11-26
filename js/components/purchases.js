@@ -4,9 +4,11 @@ import {
   dbCancelPurchase,
   dbCancelSupplierPayment,
   dbCreatePurchase,
+  dbEditPurchase,
+  dbGetPurchaseForEdit,
   dbRecordSupplierPayment
-} from '../services/supabase.js?v=20261125-excel-export-v1';
-import { bomGateway } from '../services/bom.js?v=20261125-excel-export-v1';
+} from '../services/supabase.js?v=20261126-purchase-edit-v1';
+import { bomGateway } from '../services/bom.js?v=20261126-purchase-edit-v1';
 
 let pendingPurchaseKey = '';
 let purchaseItemRowSequence = 0;
@@ -50,7 +52,7 @@ function itemRow(item = {}) {
   const manual = item.mode === 'manual';
   const resultsId = `purchase-material-results-${++purchaseItemRowSequence}`;
   return `
-    <tr class="purchase-entry-item-row" data-mode="${manual ? 'manual' : 'material'}" data-catalog-id="${escapeHtml(item.catalogId || '')}">
+    <tr class="purchase-entry-item-row" data-mode="${manual ? 'manual' : 'material'}" data-catalog-id="${escapeHtml(item.catalogId || '')}" data-line-id="${escapeHtml(item.id || '')}">
       <td><input type="text" class="purchase-entry-code" value="${escapeHtml(item.code || '')}" required placeholder="Mã hàng" ${manual ? '' : 'readonly'}></td>
       <td>
         <div class="purchase-entry-material-picker">
@@ -60,21 +62,21 @@ function itemRow(item = {}) {
         <div class="purchase-entry-item-source"><span>${manual ? 'Nhập tay' : 'Từ danh mục'}</span><button type="button" class="purchase-entry-switch-source">${manual ? 'Chọn danh mục' : 'Nhập tay'}</button></div>
       </td>
       <td><input type="text" class="purchase-entry-unit" value="${escapeHtml(item.unit || '')}" placeholder="ĐVT" ${manual ? '' : 'readonly'}></td>
-      <td><input type="number" class="purchase-entry-qty" min="0.0001" step="any" value="${item.quantity || 1}" required></td>
-      <td><input type="number" class="purchase-entry-price" min="0" step="1" value="${item.unitPrice || 0}" required></td>
+      <td><input type="number" class="purchase-entry-qty" min="${Math.min(0.0001, Number(item.quantity) || 1)}" step="any" value="${Number(item.quantity) || 1}" required></td>
+      <td><input type="number" class="purchase-entry-price" min="0" step="1" value="${Number(item.unitPrice) || 0}" required></td>
       <td class="purchase-entry-line-total" style="text-align:right">0 ₫</td>
       <td><button type="button" class="purchase-entry-remove-row" title="Xóa dòng">×</button></td>
     </tr>`;
 }
 
-function purchaseModal() {
+function purchaseModal(purchase) {
   return `
     <div class="modal-overlay purchase-entry-overlay" id="purchase-entry-modal">
       <div class="modal-content purchase-entry-modal-content" role="dialog" aria-modal="true" aria-labelledby="purchase-entry-title">
         <div class="modal-header purchase-entry-header">
           <div class="purchase-entry-title-group">
             <span class="purchase-entry-title-icon"><i data-lucide="file-plus-2"></i></span>
-            <div><h3 class="modal-title" id="purchase-entry-title">Tạo phiếu mua hàng</h3><p>Nhập thông tin nhà cung cấp và hàng hóa cần ghi nhận.</p></div>
+            <div><h3 class="modal-title" id="purchase-entry-title">${purchase ? 'Sửa phiếu nhập ' + escapeHtml(purchase.code) : 'Tạo phiếu mua hàng'}</h3><p>${purchase ? 'Các khoản đã chi được đối chiếu theo phiếu chi đã lập.' : 'Nhập thông tin nhà cung cấp và hàng hóa cần ghi nhận.'}</p></div>
           </div>
           <button type="button" class="modal-close" id="btn-close-purchase-entry" aria-label="Đóng"><i data-lucide="x"></i></button>
         </div>
@@ -104,15 +106,15 @@ function purchaseModal() {
                 </div>
                 <div class="purchase-entry-payment-fields">
                   <div class="form-group">
-                    <label class="form-label" for="purchase-paid-input">Thanh toán ngay</label>
-                    <input type="number" class="form-control" id="purchase-paid-input" min="0" step="1" value="0" placeholder="0">
+                    <label class="form-label" for="purchase-paid-input">${purchase ? 'Đã thanh toán' : 'Thanh toán ngay'}</label>
+                    <input type="number" class="form-control" id="purchase-paid-input" min="0" step="1" value="${Number(purchase?.paidAmount) || 0}" placeholder="0" ${purchase ? 'disabled' : ''}>
                   </div>
-                  <div class="form-group">
+                  ${purchase ? '' : `<div class="form-group">
                     <label class="form-label" for="purchase-payment-method">Phương thức chi</label>
                     <select class="form-control" id="purchase-payment-method">
                       <option value="cash">Tiền mặt</option><option value="bank">Ngân hàng</option><option value="wallet">Ví điện tử</option>
                     </select>
-                  </div>
+                  </div>`}
                 </div>
               </div>
             </section>
@@ -127,7 +129,7 @@ function purchaseModal() {
               <div class="purchase-entry-items-wrap">
                 <table class="purchase-entry-items-table">
                   <thead><tr><th>Mã hàng</th><th>Tên hàng / dịch vụ</th><th>ĐVT</th><th>Số lượng</th><th>Đơn giá</th><th>Thành tiền</th><th></th></tr></thead>
-                  <tbody id="purchase-entry-items-body">${itemRow()}</tbody>
+                  <tbody id="purchase-entry-items-body">${purchase ? purchase.items.map(item => itemRow({ ...item, mode: 'manual' })).join('') : itemRow()}</tbody>
                 </table>
               </div>
               <div class="purchase-entry-tax-settings">
@@ -152,7 +154,7 @@ function purchaseModal() {
                 <div class="purchase-entry-summary-card"><span>Tiền VAT</span><strong id="purchase-entry-vat-total">0 ₫</strong></div>
                 <div class="purchase-entry-summary-card"><span>Giảm giá</span><strong id="purchase-entry-discount-total">−0 ₫</strong></div>
                 <div class="purchase-entry-summary-card"><span>Tổng gồm VAT</span><strong id="purchase-entry-total">0 ₫</strong></div>
-                <div class="purchase-entry-summary-card is-due"><span>Còn phải trả</span><strong id="purchase-entry-debt-total">0 ₫</strong></div>
+                <div class="purchase-entry-summary-card is-due"><span id="purchase-entry-debt-label">Còn phải trả</span><strong id="purchase-entry-debt-total">0 ₫</strong></div>
               </div>
               <p class="purchase-entry-helper"><i data-lucide="info"></i><span>Database sẽ tự tính lại toàn bộ thành tiền và công nợ khi hoàn thành phiếu.</span></p>
             </section>
@@ -166,7 +168,7 @@ function purchaseModal() {
           </div>
           <div class="modal-footer purchase-entry-footer">
             <span class="purchase-entry-footer-hint"><i data-lucide="shield-check"></i> Kiểm tra thông tin trước khi hoàn thành.</span>
-            <div class="purchase-entry-footer-actions"><button type="button" class="btn btn-secondary" id="btn-cancel-purchase-entry">Hủy</button><button type="submit" class="btn btn-primary"><i data-lucide="check"></i> Hoàn thành phiếu mua</button></div>
+            <div class="purchase-entry-footer-actions"><button type="button" class="btn btn-secondary" id="btn-cancel-purchase-entry">Hủy</button><button type="submit" class="btn btn-primary"><i data-lucide="check"></i> ${purchase ? 'Lưu thay đổi' : 'Hoàn thành phiếu mua'}</button></div>
           </div>
         </form>
       </div>
@@ -183,6 +185,7 @@ function purchaseDetail(purchase) {
           <div><span>Hóa đơn đầu vào:</span><strong>${escapeHtml(purchase.invoiceNumber || '-')}</strong></div>
           <div><span>Ngày mua:</span><strong>${escapeHtml(purchaseDate(purchase))}</strong></div>
           <div><span>Người tạo:</span><strong>${escapeHtml(purchaseCreatorName(purchase))}</strong></div>
+          ${!purchase.sourceReport && purchase.notes ? `<div><span>Ghi chú:</span><strong>${escapeHtml(purchase.notes)}</strong></div>` : ''}
         </div>
         <div class="purchase-detail-items-wrap"><table class="purchase-items-table"><thead><tr><th>Mã</th><th>Tên</th><th>ĐVT</th><th>SL</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead><tbody>
           ${(purchase.items || []).map(item => `<tr><td>${escapeHtml(item.code)}</td><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.unit)}</td><td>${Number(item.quantity).toLocaleString('vi-VN')}</td><td>${formatCurrency(item.unitPrice)}</td><td>${formatCurrency(item.lineTotal)}</td></tr>`).join('')}
@@ -201,6 +204,7 @@ function purchaseDetail(purchase) {
         ${activePayments.length ? `<div class="purchase-payment-history"><strong>Phiếu chi:</strong>${activePayments.map(payment => `<span>${formatCurrency(payment.amount)} · ${escapeHtml(payment.paymentMethod)} <button class="btn btn-danger btn-sm purchase-cancel-payment-btn" data-id="${escapeHtml(payment.id)}">Hủy phiếu chi</button></span>`).join('')}</div>` : ''}
         <div class="purchase-detail-actions">
           <button class="btn btn-secondary btn-sm purchase-print-btn" data-id="${escapeHtml(purchase.id)}">In phiếu mua</button>
+          ${!purchase.sourceReport && purchase.status === 'completed' ? `<button type="button" class="btn btn-secondary btn-sm purchase-edit-btn" data-id="${escapeHtml(purchase.id)}">Sửa phiếu nhập</button>` : ''}
           ${!purchase.sourceReport && purchase.status === 'completed' ? `<button class="btn btn-danger btn-sm purchase-cancel-btn" data-id="${escapeHtml(purchase.id)}">Hủy phiếu mua</button>` : ''}
         </div>
       </div>
@@ -253,7 +257,9 @@ function updateTotals(modal) {
   modal.querySelector('#purchase-entry-vat-total').textContent = formatCurrency(vatAmount);
   modal.querySelector('#purchase-paid-input').max = String(total);
   modal.querySelector('#purchase-entry-total').textContent = formatCurrency(total);
-  modal.querySelector('#purchase-entry-debt-total').textContent = formatCurrency(Math.max(0, total - paid));
+  const excess = modal.purchaseToEdit && paid > total;
+  modal.querySelector('#purchase-entry-debt-label').textContent = excess ? 'Trả vượt giá trị phiếu' : 'Còn phải trả';
+  modal.querySelector('#purchase-entry-debt-total').textContent = formatCurrency(excess ? paid - total : Math.max(0, total - paid));
 }
 
 function updatePurchasePaymentPreview(box) {
@@ -441,7 +447,7 @@ function choosePurchaseSupplier(modal, id) {
 function syncPurchaseSupplierOptions(modal) {
   const selected = modal?.querySelector('#purchase-supplier-select');
   if (!selected) return;
-  if (selected.value && !(state.suppliers || []).some(supplier => String(supplier.id) === selected.value)) {
+  if (selected.value && selected.value !== modal.purchaseToEdit?.supplierId && !(state.suppliers || []).some(supplier => String(supplier.id) === selected.value)) {
     selected.value = '';
     modal.querySelector('#purchase-supplier-search').value = '';
   }
@@ -469,6 +475,37 @@ function printPurchase(purchase) {
   }
   popup.focus();
   popup.print();
+}
+
+function localPurchaseMinute(value) {
+  const date = new Date(value);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+}
+
+function makePurchaseModal(purchase) {
+  const template = document.createElement('template');
+  template.innerHTML = purchaseModal(purchase).trim();
+  const modal = template.content.firstElementChild;
+  if (purchase) {
+    modal.purchaseToEdit = purchase;
+    const search = modal.querySelector('#purchase-supplier-search');
+    search.value = purchaseSupplierLabel({ name: purchase.supplierName, code: purchase.supplierCode });
+    if (purchase.payments.length) {
+      search.disabled = true;
+      search.title = 'Phiếu đã có lịch sử thanh toán, cần giữ nhà cung cấp trên chứng từ.';
+    }
+    modal.querySelector('#purchase-supplier-select').value = purchase.supplierId;
+    modal.querySelector('#purchase-invoice-number').value = purchase.invoiceNumber || '';
+    modal.querySelector('#purchase-date-input').value = localPurchaseMinute(purchase.purchaseDate);
+    modal.querySelector('#purchase-vat-rate').value = purchase.vatRate;
+    modal.querySelector('#purchase-discount-type').value = purchase.discountType;
+    modal.querySelector('#purchase-discount-value').value = purchase.discountValue;
+    modal.querySelector('#purchase-discount-timing').value = purchase.discountTiming;
+    modal.querySelector('#purchase-note-input').value = purchase.notes || '';
+    updateTotals(modal);
+  }
+  return modal;
 }
 
 function attachEvents(panel, modal) {
@@ -505,6 +542,7 @@ function attachEvents(panel, modal) {
     renderPurchasesPanel(panel);
   }));
   const close = () => {
+    if (modal?.savingPurchase) return;
     if (modal) renderPurchaseSupplierResults(modal, false);
     modal?.querySelectorAll('.purchase-entry-item-row').forEach(row => {
       clearTimeout(row.materialSearchTimer);
@@ -513,10 +551,28 @@ function attachEvents(panel, modal) {
     });
     modal?.classList.remove('active');
     document.body.classList.remove('purchase-entry-modal-open');
+    if (modal?.createDraftModal) {
+      modal.replaceWith(modal.createDraftModal);
+      renderPurchasesPanel(panel);
+    }
   };
+  panel.querySelectorAll('.purchase-edit-btn').forEach(button => button.addEventListener('click', async () => {
+    button.disabled = true;
+    const purchase = await dbGetPurchaseForEdit(button.dataset.id);
+    button.disabled = false;
+    if (!purchase || !panel.classList.contains('active') || panel.dataset.activePurchaseId !== button.dataset.id
+      || document.getElementById('purchase-entry-modal') !== modal || modal.classList.contains('active') || !financeRole()) return;
+    const editModal = makePurchaseModal(purchase);
+    editModal.createDraftModal = modal;
+    modal.replaceWith(editModal);
+    editModal.classList.add('active');
+    document.body.classList.add('purchase-entry-modal-open');
+    renderPurchasesPanel(panel);
+    editModal.querySelector('#purchase-invoice-number').focus();
+  }));
   panel.querySelector('#btn-open-purchase-modal')?.addEventListener('click', () => {
-    const date = new Date(); date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
-    modal.querySelector('#purchase-date-input').value = date.toISOString().slice(0, 16);
+    if (modal.purchaseToEdit) return;
+    modal.querySelector('#purchase-date-input').value = localPurchaseMinute(Date.now());
     pendingPurchaseKey ||= newKey('purchase');
     updateTotals(modal);
     modal?.classList.add('active');
@@ -631,6 +687,8 @@ function attachEvents(panel, modal) {
     });
     modal.querySelector('#purchase-entry-form')?.addEventListener('submit', async event => {
       event.preventDefault();
+      if (modal.savingPurchase) return;
+      const editing = modal.purchaseToEdit;
       const supplierId = modal.querySelector('#purchase-supplier-select').value;
       if (!supplierId) {
         supplierSearch.setCustomValidity('Chọn nhà cung cấp trong danh sách gợi ý.');
@@ -648,28 +706,49 @@ function attachEvents(panel, modal) {
         return;
       }
       const items = Array.from(modal.querySelectorAll('.purchase-entry-item-row')).map(row => ({
+        ...(editing && row.dataset.lineId ? { id: row.dataset.lineId } : {}),
         code: row.querySelector('.purchase-entry-code').value.trim(),
         name: row.querySelector('.purchase-entry-name').value.trim(),
         unit: row.querySelector('.purchase-entry-unit').value.trim(),
         quantity: Number(row.querySelector('.purchase-entry-qty').value),
         unitPrice: Number(row.querySelector('.purchase-entry-price').value)
       }));
-      const submit = event.submitter; if (submit) submit.disabled = true;
-      const result = await dbCreatePurchase({
+      const dateInput = modal.querySelector('#purchase-date-input').value;
+      const purchaseDate = editing && dateInput === localPurchaseMinute(editing.purchaseDate)
+        ? editing.purchaseDate : new Date(dateInput).toISOString();
+      const input = {
         supplierId,
         invoiceNumber: modal.querySelector('#purchase-invoice-number').value.trim(),
-        purchaseDate: new Date(modal.querySelector('#purchase-date-input').value).toISOString(),
-        paidAmount: Number(modal.querySelector('#purchase-paid-input').value || 0),
+        purchaseDate,
         discountType: modal.querySelector('#purchase-discount-type').value,
         discountValue: Number(modal.querySelector('#purchase-discount-value').value || 0),
         discountTiming: modal.querySelector('#purchase-discount-timing').value,
         vatRate: Number(modal.querySelector('#purchase-vat-rate').value || 0),
-        paymentMethod: modal.querySelector('#purchase-payment-method').value,
         notes: modal.querySelector('#purchase-note-input').value.trim(),
-        idempotencyKey: pendingPurchaseKey || newKey('purchase'), items
-      });
-      if (submit) submit.disabled = false;
+        items
+      };
+      const submit = event.submitter || modal.querySelector('[type="submit"]');
+      modal.savingPurchase = true;
+      submit.disabled = true;
+      let result;
+      try {
+        result = editing ? await dbEditPurchase(editing.id, {
+          ...input, originalSupplierId: editing.supplierId, version: editing.version
+        }) : await dbCreatePurchase({
+          ...input, paidAmount: Number(modal.querySelector('#purchase-paid-input').value || 0),
+          paymentMethod: modal.querySelector('#purchase-payment-method').value,
+          idempotencyKey: pendingPurchaseKey || newKey('purchase')
+        });
+      } finally {
+        modal.savingPurchase = false;
+        submit.disabled = false;
+      }
       if (!result) return;
+      if (editing) {
+        showToast('Đã lưu thay đổi phiếu nhập.', 'success');
+        close();
+        return;
+      }
       pendingPurchaseKey = '';
       panel.dataset.activePurchaseId = result.purchase?.id || '';
       panel.dataset.purchaseQuery = '';
@@ -780,9 +859,7 @@ export function renderPurchasesPanel(panel) {
     panel.innerHTML = pageMarkup;
   }
   if (!modal) {
-    const modalTemplate = document.createElement('template');
-    modalTemplate.innerHTML = purchaseModal().trim();
-    modal = modalTemplate.content.firstElementChild;
+    modal = makePurchaseModal();
   }
   if (modal.parentElement !== document.body) document.body.append(modal);
   syncPurchaseSupplierOptions(modal);

@@ -1,6 +1,6 @@
 import { state } from '../state.js';
-import { isCloudActive, supabaseClient } from './supabase.js?v=20261125-excel-export-v1';
-import { createInventoryGateway } from '../domain/inventory.js?v=20261125-excel-export-v1';
+import { isCloudActive, supabaseClient } from './supabase.js?v=20261126-purchase-edit-v1';
+import { createInventoryGateway } from '../domain/inventory.js?v=20261126-purchase-edit-v1';
 
 export const inventoryGateway = createInventoryGateway({
   scope: () => state.currentUser && ['admin', 'accounting'].includes(state.currentUser.role)

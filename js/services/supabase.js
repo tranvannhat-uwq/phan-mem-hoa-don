@@ -6,15 +6,15 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261125-excel-export-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261125-excel-export-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261126-purchase-edit-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261126-purchase-edit-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createEgressMeter } from '../domain/egress-metrics.js';
-import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261125-excel-export-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261125-excel-export-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261125-excel-export-v1';
+import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261126-purchase-edit-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261126-purchase-edit-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261126-purchase-edit-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261125-excel-export-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261126-purchase-edit-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -4724,6 +4724,36 @@ function applyPhase4Response(data) {
   if (data?.supplier) applyCanonicalSupplier(data.supplier);
   if (data?.purchase) applyCanonicalPurchase(data.purchase);
   return data;
+}
+
+async function purchaseEditRpc(name, args) {
+  if (!isCloudActive || !supabaseClient) {
+    showToast('Cần kết nối Cloud để sửa phiếu nhập.', 'danger');
+    return false;
+  }
+  try {
+    const { data, error } = await supabaseClient.rpc(name, args);
+    if (error) throw error;
+    return data;
+  } catch (err) {
+    showToast(['PGRST202', '42883'].includes(err.code)
+      ? 'Cloud cần cập nhật migration 0142 để sửa phiếu nhập.'
+      : err.message || 'Không thể sửa phiếu nhập. Vui lòng thử lại.', 'danger');
+    return false;
+  }
+}
+
+export function dbGetPurchaseForEdit(id) {
+  return purchaseEditRpc('rpc_purchase_for_edit', { p_id: id });
+}
+
+export async function dbEditPurchase(id, input) {
+  const result = await purchaseEditRpc('rpc_edit_purchase', { p_id: id, p_input: input });
+  if (!result) return false;
+  if (result.previousSupplier) applyCanonicalSupplier(result.previousSupplier);
+  applyPhase4Response(result);
+  state.purchases.sort((a, b) => new Date(b.purchaseDate) - new Date(a.purchaseDate));
+  return result;
 }
 
 export async function dbCreatePurchase(input) {
