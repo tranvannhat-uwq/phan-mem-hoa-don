@@ -1,9 +1,10 @@
 import { state } from '../state.js';
 import { showToast, formatCurrency, safeCreateIcons, formatDateTime, makeSelectSearchable } from '../utils.js';
-import { renderAll } from '../main.js?v=20261127-debt-receipt-v1';
-import { dbSaveCashbookTransaction, dbSaveStartingBalances, dbRecordCustomerPayment, dbCancelCashbookEntry, dbSetCashbookStarred, dbAmendCashbookTransaction, dbReconcileLegacyCustomerReceipt, dbReconcileSupplierCashbookPayment, dbRefreshCustomerFinancialState, dbFetchCashbookTransactionById, dbLoadCashbookForRange, upsertCashbookTransactionSnapshot, cacheCustomersLocally } from '../services/supabase.js?v=20261127-debt-receipt-v1';
-import { getCanonicalCashbookId, getCashbookDisplayCode, isEffectiveCashbookTransaction, purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261127-debt-receipt-v1';
-import { setupInputPicker } from './input-picker.js?v=20261127-debt-receipt-v1';
+import { renderAll } from '../main.js?v=20261127-cashbook-view-v1';
+import { dbSaveCashbookTransaction, dbSaveStartingBalances, dbRecordCustomerPayment, dbCancelCashbookEntry, dbSetCashbookStarred, dbAmendCashbookTransaction, dbReconcileLegacyCustomerReceipt, dbReconcileSupplierCashbookPayment, dbRefreshCustomerFinancialState, dbFetchCashbookTransactionById, dbLoadCashbookForRange, upsertCashbookTransactionSnapshot, cacheCustomersLocally } from '../services/supabase.js?v=20261127-cashbook-view-v1';
+import { getCanonicalCashbookId, getCashbookDisplayCode, isEffectiveCashbookTransaction, isCustomerDebtReceipt, purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261127-cashbook-view-v1';
+import { setupInputPicker } from './input-picker.js?v=20261127-cashbook-view-v1';
+import { isCloudActive, readCashbookRows, cacheCashbookRows, applyStartingBalanceRealtimePayload } from '../services/supabase.js?v=20261127-cashbook-view-v1';
 
 // Seed transactions (empty to start clean)
 const seedTransactions = [];
@@ -184,9 +185,9 @@ async function syncRepairedReceiptsToCloud(repairedList) {
 }
 
 export function getCashbookTransactions() {
-  const stored = localStorage.getItem('billing_system_cashbook_transactions');
-  if (stored) {
-    let txs = JSON.parse(stored).map(t => {
+  const stored = readCashbookRows();
+  if (stored.length) {
+    const txs = stored.map(t => {
       const rawNote = t.note || '';
       const supplierMeta = rawNote.match(/__supplierId=([^\s]+)/);
       return {
@@ -229,7 +230,7 @@ export function getCashbookTransactions() {
     const deduped = purgeGhostCustomerReceipts(repaired);
 
     if (hasRepaired || deduped.length !== txs.length) {
-      localStorage.setItem('billing_system_cashbook_transactions', JSON.stringify(deduped));
+      cacheCashbookRows(deduped);
       if (repairedForCloud.length > 0) {
         void syncRepairedReceiptsToCloud(repairedForCloud);
       }
@@ -237,12 +238,11 @@ export function getCashbookTransactions() {
     }
     return deduped;
   }
-  localStorage.setItem('billing_system_cashbook_transactions', JSON.stringify([]));
   return [];
 }
 
 export function saveCashbookTransactions(txs) {
-  localStorage.setItem('billing_system_cashbook_transactions', JSON.stringify(txs));
+  cacheCashbookRows(txs);
 }
 
 function normalizeText(value) {
@@ -436,6 +436,10 @@ export function getStartingBalances() {
     bank: 0,
     wallet: 0
   };
+  if (isCloudActive) {
+    const balances = state.cashbookStartingBalances;
+    return balances && balances.cash !== 7620470195 ? balances : defaults;
+  }
   const stored = localStorage.getItem('billing_system_cashbook_start_balances');
   if (stored) {
     const parsed = JSON.parse(stored);
@@ -453,7 +457,7 @@ export function getStartingBalances() {
 export async function saveStartingBalances(balances) {
   const saved = await dbSaveStartingBalances(balances);
   if (!saved) return false;
-  localStorage.setItem('billing_system_cashbook_start_balances', JSON.stringify(balances));
+  applyStartingBalanceRealtimePayload({ new: balances });
   return true;
 }
 
@@ -479,7 +483,7 @@ let activeFilters = {
   debtImpactNone: true
 };
 
-function getCashbookDateWindow() {
+export function getCashbookDateWindow() {
   const now = new Date();
   let start;
   let endExclusive;
@@ -521,8 +525,11 @@ async function reloadCashbookDateWindow() {
   if (tableBody) {
     tableBody.innerHTML = '<tr><td colspan="9" class="text-center py-4">Đang tải dữ liệu sổ quỹ...</td></tr>';
   }
-  await dbLoadCashbookForRange(range.startIso, range.endExclusiveIso);
+  const loaded = await dbLoadCashbookForRange(range.startIso, range.endExclusiveIso);
   if (requestId !== cashbookRangeRequestId) return;
+  if (loaded === false && isCloudActive && state.currentTab === 'so-quy-panel') {
+    showToast('Chưa tải được Sổ quỹ theo khoảng ngày đã chọn. Vui lòng thử lại.', 'danger');
+  }
   cashbookCurrentPage = 1;
   expandedCashbookTransactionId = '';
   renderSoQuyTable();
@@ -1404,14 +1411,12 @@ function getProcessedData() {
     const linkedSupplier = t.supplierId
       ? state.suppliers.find(s => String(s.id) === String(t.supplierId))
       : findSupplierByInput(t.partner);
-    const isCustomer = state.customers.some(c => c.name === t.partner) ||
-                       t.category.toLowerCase().includes('khÃ¡ch hÃ ng') ||
-                       t.category.toLowerCase().includes('tiá»n hÃ ng') ||
-                       t.id.startsWith('TTM');
-    const isSupplier = !!linkedSupplier ||
-                       t.category.toLowerCase().includes('nháº­p hÃ ng') ||
-                       t.category.toLowerCase().includes('nhÃ  cung cáº¥p') ||
-                       t.id.startsWith('TCM');
+    const category = normalizeText(t.category);
+    const counterparty = getCashbookCounterpartyType(t);
+    const isCustomer = counterparty === 'customer' || state.customers.some(c => c.name === t.partner)
+      || category.includes('khách hàng') || category.includes('tiền hàng') || t.id.startsWith('TTM');
+    const isSupplier = counterparty === 'supplier' || !!linkedSupplier
+      || category.includes('nhập hàng') || category.includes('nhà cung cấp') || t.id.startsWith('TCM');
 
     if (activeFilters.partnerType === 'customer') {
       if (!isCustomer) return false;
@@ -1423,10 +1428,10 @@ function getProcessedData() {
     // Filter by Partner Search Query (Tên, mã người nộp/nhận)
     if (activeFilters.partnerSearch) {
       const q = activeFilters.partnerSearch;
-      let matchesPartner = t.partner.toLowerCase().includes(q);
+      let matchesPartner = normalizeText(t.partner).includes(q);
       if (!matchesPartner) {
         const cust = state.customers.find(c => c.name === t.partner);
-        if (cust && cust.code.toLowerCase().includes(q)) {
+        if (cust && normalizeText(cust.code).includes(q)) {
           matchesPartner = true;
         }
       }
@@ -1453,7 +1458,7 @@ function getProcessedData() {
     // 'none' = no partner / general accumulator
     // 'no' = other partner transactions (Thu tiền hàng v.v.)
     let debtImpact = 'no';
-    if (t.category.toLowerCase().includes('nợ')) {
+    if (isCustomerDebtReceipt(t) || category.includes('nợ')) {
       debtImpact = 'yes';
     } else if (!t.partner || t.partner === 'Khách bán lẻ tích lũy đầu tháng' || t.partner === 'Hệ thống') {
       debtImpact = 'none';
@@ -1466,7 +1471,7 @@ function getProcessedData() {
     // Search input (Mã phiếu, người nộp/nhận, ghi chú)
     if (activeFilters.searchQuery) {
       const idMatch = [t.id, getCashbookDisplayCode(t), t.externalReference].some(value => String(value || '').toLowerCase().includes(activeFilters.searchQuery));
-      const partnerMatch = t.partner.toLowerCase().includes(activeFilters.searchQuery);
+      const partnerMatch = normalizeText(t.partner).includes(activeFilters.searchQuery);
       const noteMatch = (t.note || '').toLowerCase().includes(activeFilters.searchQuery);
       if (!idMatch && !partnerMatch && !noteMatch) return false;
     }

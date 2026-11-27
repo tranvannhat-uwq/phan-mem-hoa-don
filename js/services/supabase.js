@@ -6,15 +6,15 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261127-debt-receipt-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261127-debt-receipt-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261127-cashbook-view-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261127-cashbook-view-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createEgressMeter } from '../domain/egress-metrics.js';
-import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261127-debt-receipt-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261127-debt-receipt-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261127-debt-receipt-v1';
+import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261127-cashbook-view-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261127-cashbook-view-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261127-cashbook-view-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261127-debt-receipt-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261127-cashbook-view-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -73,8 +73,7 @@ export async function syncRetentionState() {
   } catch (_) { /* storage failure cannot restore purged records */ }
   if (changed) {
     for (const domain of ['savedOrders', 'customers', 'salesReturns', 'cashbookTransactions', 'purchases', 'suppliers']) state[domain] = [];
-    state.cashbookOpeningNetByMethod = null;
-    state.cashbookOpeningStartIso = '';
+    clearCashbookView();
     state.cloudLoadStatus = {};
     state.customerSnapshotScope = '';
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('billing-retention-changed', { detail: { ...data, initial_sync: initialSync } }));
@@ -160,6 +159,7 @@ export async function dbAdminSystemStatus(refresh = false) {
 
 export function resetAuthenticatedBusinessState() {
   applicationEgressReporter.reset();
+  clearCashbookView();
   for (const domain of [
     'products', 'payrollProductGroups', 'brands', 'savedOrders', 'customers',
     'cashbookTransactions', 'suppliers', 'purchases', 'rawMaterials',
@@ -628,6 +628,7 @@ export async function connectSupabase(url, key, verbose = true) {
     
     }
     supabaseClient = client;
+    clearCashbookView();
     isCloudActive = true;
     applicationEgressReporter.start();
     
@@ -686,6 +687,7 @@ export function disconnectSupabase() {
   clearSupabaseAuthStorage();
   
   supabaseClient = null;
+  clearCashbookView();
   isCloudActive = false;
   supabaseEgressMeter.reset();
   if (connectedClient?.removeAllChannels) {
@@ -1238,6 +1240,28 @@ export async function dbRevertOrderAmendment(ledgerId) {
   }
 }
 
+let cashbookRangeRequest = 0;
+let cashbookRows = [];
+
+function clearCashbookView() {
+  ++cashbookRangeRequest;
+  cashbookRows = [];
+  state.cashbookStartingBalances = null;
+  state.cashbookOpeningNetByMethod = null;
+  state.cashbookOpeningStartIso = '';
+}
+
+export function readCashbookRows() {
+  if (isCloudActive) return cashbookRows;
+  const stored = readLocalJsonCache('billing_system_cashbook_transactions', []);
+  return Array.isArray(stored) ? stored : [];
+}
+
+export function cacheCashbookRows(rows) {
+  if (isCloudActive) cashbookRows = rows;
+  writeLocalJsonCache('billing_system_cashbook_transactions', rows);
+}
+
 function mapCashbookTransaction(t) {
   const rawNote = t.note || '';
   const supplierMeta = rawNote.match(/__supplierId=([^\s]+)/);
@@ -1289,13 +1313,12 @@ export function applyCashbookRealtimePayload(payload = {}) {
   const row = payload.new || payload.old || {};
   const id = String(row.id || '');
   if (!id) return false;
-  const transactions = JSON.parse(localStorage.getItem('billing_system_cashbook_transactions') || '[]')
-    .filter(item => String(item.id) !== id);
+  const transactions = readCashbookRows().filter(item => String(item.id) !== id);
   if (payload.eventType !== 'DELETE' && payload.new) {
     transactions.unshift(mapCashbookTransaction(payload.new));
     transactions.sort((a, b) => new Date(b.date) - new Date(a.date));
   }
-  localStorage.setItem('billing_system_cashbook_transactions', JSON.stringify(transactions));
+  cacheCashbookRows(transactions);
   return true;
 }
 
@@ -1312,7 +1335,8 @@ export function applyStartingBalanceRealtimePayload(payload = {}) {
     bank: Number(row.bank || 0),
     wallet: Number(row.wallet || 0)
   };
-  localStorage.setItem('billing_system_cashbook_start_balances', JSON.stringify(balances));
+  state.cashbookStartingBalances = balances;
+  writeLocalJsonCache('billing_system_cashbook_start_balances', balances);
   return balances;
 }
 
@@ -1374,7 +1398,7 @@ function getCurrentLocalWeekRange() {
 function replaceLoadedCashbookWindow(rawTransactions, startIso, endExclusiveIso) {
   const startTime = new Date(startIso).getTime();
   const endTime = new Date(endExclusiveIso).getTime();
-  const cached = readLocalJsonCache('billing_system_cashbook_transactions', []);
+  const cached = readCashbookRows();
   const retained = cached.filter(transaction => {
     const transactionTime = new Date(transaction.date || transaction.transaction_date || 0).getTime();
     return !Number.isFinite(transactionTime)
@@ -1386,17 +1410,19 @@ function replaceLoadedCashbookWindow(rawTransactions, startIso, endExclusiveIso)
     .filter((transaction, index, rows) => rows.findIndex(item => String(item.id) === String(transaction.id)) === index)
     .sort((left, right) => new Date(right.date || 0) - new Date(left.date || 0));
   const deduped = purgeGhostCustomerReceipts(merged);
-  writeLocalJsonCache('billing_system_cashbook_transactions', deduped);
+  cacheCashbookRows(deduped);
   return mapped;
 }
 
-async function loadCashbookWindowFromCloud(startIso, endExclusiveIso) {
+async function loadCashbookWindowFromCloud(startIso, endExclusiveIso, current) {
   const { data, error } = await supabaseClient.rpc('rpc_get_cashbook_window', {
     p_start: startIso,
     p_end_exclusive: endExclusiveIso
   });
   if (error) throw error;
-  const rows = Array.isArray(data?.data) ? data.data : [];
+  if (!current()) return null;
+  if (!Array.isArray(data?.data)) throw new Error('Dữ liệu Sổ quỹ trả về không hợp lệ.');
+  const rows = data.data;
   const opening = data?.opening_net_by_method || {};
   state.cashbookOpeningNetByMethod = {
     cash: Number(opening.cash || 0),
@@ -1407,14 +1433,15 @@ async function loadCashbookWindowFromCloud(startIso, endExclusiveIso) {
   return replaceLoadedCashbookWindow(rows, startIso, endExclusiveIso);
 }
 
-async function loadFullCashbookFallback() {
+async function loadFullCashbookFallback(current) {
   const { data, error } = await supabaseClient
     .from(tableCashbookTransactionsName)
     .select('*')
     .order('date', { ascending: false });
   if (error) throw error;
+  if (!current()) return null;
   const transactions = purgeGhostCustomerReceipts((data || []).map(mapCashbookTransaction));
-  writeLocalJsonCache('billing_system_cashbook_transactions', transactions);
+  cacheCashbookRows(transactions);
   state.cashbookOpeningNetByMethod = null;
   state.cashbookOpeningStartIso = '';
   return transactions;
@@ -1422,9 +1449,13 @@ async function loadFullCashbookFallback() {
 
 export async function dbLoadCashbookForRange(startIso, endExclusiveIso) {
   if (!isCloudActive || !supabaseClient || !startIso || !endExclusiveIso) return false;
+  const request = ++cashbookRangeRequest;
+  const user = state.currentUser;
+  const current = () => request === cashbookRangeRequest && state.currentUser === user;
   try {
-    return await loadCashbookWindowFromCloud(startIso, endExclusiveIso);
+    return await loadCashbookWindowFromCloud(startIso, endExclusiveIso, current);
   } catch (error) {
+    if (!current()) return null;
     const code = String(error?.code || '').toUpperCase();
     const message = String(error?.message || '').toLowerCase();
     const migrationMissing = ['PGRST202', '42883'].includes(code)
@@ -1439,7 +1470,7 @@ export async function dbLoadCashbookForRange(startIso, endExclusiveIso) {
     }
     console.warn('Migration 0051 chưa có; tạm tải toàn bộ Sổ quỹ để giữ số dư chính xác.');
     try {
-      return await loadFullCashbookFallback();
+      return await loadFullCashbookFallback(current);
     } catch (fallbackError) {
       console.warn('Không thể tải dữ liệu Sổ quỹ dự phòng:', fallbackError);
       return false;
@@ -2236,9 +2267,9 @@ export async function fetchCloudData(options = {}) {
 
     const fetchCashbook = async () => {
       try {
-        const currentWeek = getCurrentLocalWeekRange();
-        const loaded = await dbLoadCashbookForRange(currentWeek.startIso, currentWeek.endExclusiveIso);
-        if (!loaded) throw new Error('Cashbook window could not be loaded');
+        const range = options.cashbookRange || getCurrentLocalWeekRange();
+        const loaded = await dbLoadCashbookForRange(range.startIso, range.endExclusiveIso);
+        if (loaded === false && isCurrentCloudRequest()) throw new Error('Cashbook window could not be loaded');
       } catch (txErr) {
         console.warn("Could not load cashbook transactions from Supabase:", txErr.message);
         markDomainFailed('cashbook', txErr);
@@ -2260,7 +2291,7 @@ export async function fetchCloudData(options = {}) {
           bank: parseFloat(balData?.bank || 0),
           wallet: parseFloat(balData?.wallet || 0)
         };
-        writeLocalJsonCache('billing_system_cashbook_start_balances', cloudBal);
+        if (isCurrentCloudRequest()) applyStartingBalanceRealtimePayload({ new: cloudBal });
       } catch (balErr) {
         console.warn("Could not load starting balances from Supabase:", balErr.message);
         markDomainFailed('startingBalances', balErr);
@@ -3830,14 +3861,17 @@ export async function dbRefreshSalesReturnById(returnId, { deleted = false } = {
 
 export async function dbFetchCashbookTransactions() {
   if (!isCloudActive || !supabaseClient) return false;
+  const user = state.currentUser;
+  const request = cashbookRangeRequest;
   try {
     const { data, error } = await supabaseClient
       .from(tableCashbookTransactionsName)
       .select('*')
       .order('date', { ascending: false });
     if (error) throw error;
+    if (user !== state.currentUser || request !== cashbookRangeRequest) return false;
     const transactions = purgeGhostCustomerReceipts((data || []).map(mapCashbookTransaction));
-    localStorage.setItem('billing_system_cashbook_transactions', JSON.stringify(transactions));
+    cacheCashbookRows(transactions);
     return transactions;
   } catch (error) {
     console.error('Error fetching cashbook transactions:', error);
@@ -3872,8 +3906,12 @@ export async function dbReadCashbookDetail(cashbookId) {
 
 export async function dbFetchCashbookTransactionById(cashbookId) {
   if (!isCloudActive || !supabaseClient || !cashbookId) return false;
+  const client = supabaseClient;
+  const user = state.currentUser;
+  const epoch = state.retentionEpoch;
   try {
     const { data, error } = await selectCashbookTransactionById(cashbookId);
+    if (client !== supabaseClient || user !== state.currentUser || epoch !== state.retentionEpoch) return false;
     if (error) throw error;
     if (!data) return false;
     const transaction = mapCashbookTransaction(data);

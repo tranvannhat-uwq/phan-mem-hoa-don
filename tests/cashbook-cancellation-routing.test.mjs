@@ -38,7 +38,8 @@ test('Cloud mapper retains cancellation routing fields', () => {
 test('UI sends the canonical Cloud id to the database classifier', () => {
   assert.match(cashbookUi, /const cashbookId = getCanonicalCashbookId\(t\)/);
   assert.match(cashbookUi, /dbCancelCashbookEntry\(cashbookId/);
-  assert.doesNotMatch(cashbookUi, /isCustomerDebtReceipt\(t\)/);
+  const actions = cashbookUi.slice(cashbookUi.indexOf('function wireCashbookInlineDetailActions('));
+  assert.doesNotMatch(actions, /isCustomerDebtReceipt\(t\)/);
 });
 
 test('database classification is the primary atomic RPC for legacy receipts', () => {

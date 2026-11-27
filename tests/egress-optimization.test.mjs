@@ -80,7 +80,8 @@ test('cashbook defaults to the current week and loads only the selected date win
   assert.match(cashbook, /state\.cashbookOpeningNetByMethod/);
   assert.match(cashbook, /state\.cashbookOpeningStartIso === rangeStart\.toISOString\(\)/);
   assert.match(service, /rpc\('rpc_get_cashbook_window'/);
-  assert.match(service, /dbLoadCashbookForRange\(currentWeek\.startIso, currentWeek\.endExclusiveIso\)/);
+  assert.match(service, /options\.cashbookRange \|\| getCurrentLocalWeekRange\(\)/);
+  assert.match(service, /dbLoadCashbookForRange\(range\.startIso, range\.endExclusiveIso\)/);
 });
 
 test('cashbook window RPC returns an opening aggregate without exposing anonymous access', () => {

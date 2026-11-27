@@ -5,13 +5,14 @@ import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {clearRetainedHistoryCaches,openingDebtRow} from '../js/domain/data-retention.js';
 import {prepareStagedRetentionBackup} from '../js/services/retention-download.js';
+import {createApplicationEgressReporter} from '../js/domain/application-egress.js';
 const source=readFileSync(new URL('../js/services/supabase.js',import.meta.url),'utf8')
   .replace(/^import .+;\r?\n/gm,'').replace(/^export /gm,'');
 function harness({rpc=async()=>({data:{epoch:1,cutoff:'2026-09-01'},error:null}),storageFails=false,fetcher=async()=>new Response('{}')}={}) {
   const storage=new Map([['billing_system_customers__old','private'],['billing_system_orders','private'],['sb-auth-token','login']]);
   const state={currentUser:{id:'synthetic-user'},retentionEpoch:null,retentionAvailable:false,savedOrders:[{id:'old'}],customers:[{id:'old'}]};
   const events=[]; const requests=[];
-  const context=vm.createContext({state,Headers,Response,clearRetainedHistoryCaches,openingDebtRow,prepareStagedRetentionBackup,
+  const context=vm.createContext({state,Headers,Response,clearRetainedHistoryCaches,openingDebtRow,prepareStagedRetentionBackup,createApplicationEgressReporter,
     createEgressMeter:()=>({fetch:async(...args)=>{requests.push(args);return fetcher(...args);}}),
     localStorage:{get length(){return storage.size;},key:i=>[...storage.keys()][i],getItem:k=>{if(storageFails)throw Error('Unavailable');return storage.get(k)||null;},
       setItem:(k,v)=>{if(storageFails)throw Error('Unavailable');storage.set(k,v);},removeItem:k=>storage.delete(k)},
@@ -22,7 +23,10 @@ function harness({rpc=async()=>({data:{epoch:1,cutoff:'2026-09-01'},error:null})
   return {state,storage,events,requests,run:code=>vm.runInContext(code,context)};
 }
 test('new epoch clears all scoped financial caches and notifies the active screen',async()=>{
-  const h=harness();await h.run('syncRetentionState()');
+  const h=harness();
+  h.run("cacheCashbookRows([{ id: 'old-voucher' }])");
+  await h.run('syncRetentionState()');
+  assert.equal(h.run('readCashbookRows().length'),0);
   assert.equal(h.state.retentionEpoch,1);assert.equal(h.state.customers.length,0);assert.equal(h.state.savedOrders.length,0);
   assert.ok(!h.storage.has('billing_system_customers__old'));assert.ok(h.storage.has('sb-auth-token'));
   assert.equal(h.events[0].type,'billing-retention-changed');
