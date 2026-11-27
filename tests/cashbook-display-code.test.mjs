@@ -31,6 +31,7 @@ test('Cloud snapshots preserve display numbers without replacing row identities'
 test('inline details use the short code while action data attributes retain the canonical ID', () => {
   const context = vm.createContext({
     getCashbookDisplayCode, escapeCashbookHtml: value => String(value ?? ''), isCancelledStatus: () => false,
+    getLegacySupplierPayment: () => null,
     getLegacyReceiptCustomer: () => null, canEditCashbookTransaction: () => true, isPaidStatus: () => true, formatDateTime: () => '29/10/2026',
     formatCurrency: value => `${value} ₫`, getCashbookMethodLabel: () => 'Tiền mặt', getTransactionPartnerAddress: () => ''
   });

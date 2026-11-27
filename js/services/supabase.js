@@ -6,15 +6,15 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261126-purchase-edit-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261126-purchase-edit-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261127-debt-receipt-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261127-debt-receipt-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createEgressMeter } from '../domain/egress-metrics.js';
-import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261126-purchase-edit-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261126-purchase-edit-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261126-purchase-edit-v1';
+import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261127-debt-receipt-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261127-debt-receipt-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261127-debt-receipt-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261126-purchase-edit-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261127-debt-receipt-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -3845,14 +3845,35 @@ export async function dbFetchCashbookTransactions() {
   }
 }
 
+function selectCashbookTransactionById(cashbookId) {
+  return supabaseClient.from(tableCashbookTransactionsName)
+    .select('*')
+    .eq('id', cashbookId)
+    .maybeSingle();
+}
+
+// The debt-history detail is a read-only view. Its result does not depend on
+// the shared cashbook cache being present, current or writable.
+export async function dbReadCashbookDetail(cashbookId) {
+  if (!isCloudActive || !supabaseClient) throw new Error('Cần kết nối Cloud để xem chi tiết phiếu thu/chi.');
+  let response;
+  try {
+    response = await selectCashbookTransactionById(cashbookId);
+  } catch {
+    throw new Error('Chưa tải được phiếu thu/chi từ Cloud. Vui lòng thử lại.');
+  }
+  if (response.error) {
+    if (response.status === 401) throw new Error('Phiên đăng nhập chưa hợp lệ. Vui lòng đăng nhập lại để xem phiếu.');
+    if (response.status === 403 || response.error.code === '42501') throw new Error('Tài khoản chưa có quyền đọc phiếu thu/chi này.');
+    throw new Error('Chưa tải được phiếu thu/chi từ Cloud. Vui lòng thử lại.');
+  }
+  return response.data ? mapCashbookTransaction(response.data) : null;
+}
+
 export async function dbFetchCashbookTransactionById(cashbookId) {
   if (!isCloudActive || !supabaseClient || !cashbookId) return false;
   try {
-    const { data, error } = await supabaseClient
-      .from(tableCashbookTransactionsName)
-      .select('*')
-      .eq('id', cashbookId)
-      .maybeSingle();
+    const { data, error } = await selectCashbookTransactionById(cashbookId);
     if (error) throw error;
     if (!data) return false;
     const transaction = mapCashbookTransaction(data);

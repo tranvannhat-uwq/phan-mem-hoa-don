@@ -1,26 +1,28 @@
 import { state } from '../state.js';
-import { dbCreateQuickCustomer, cacheCustomersLocally } from '../services/supabase.js?v=20261126-purchase-edit-v1';
-import { createListPagination } from './list-pagination.js?v=20261126-purchase-edit-v1';
+import { dbCreateQuickCustomer, cacheCustomersLocally } from '../services/supabase.js?v=20261127-debt-receipt-v1';
+import { createListPagination } from './list-pagination.js?v=20261127-debt-receipt-v1';
 import { showToast, formatCurrency, safeCreateIcons, formatPhoneNumber, isSameUser, getProvinceNameByCode, getManagerDisplayName, getUserDisplayName, PROVINCES, makeSelectSearchable, getCompanyIdByBrand, normalizeCompanyId, formatDateOnly } from '../utils.js';
-import { dbSaveCustomer, dbDeleteCustomer, dbDeleteCustomersBulk, dbSaveCustomersBulk, dbImportCustomerFinancialBaselines, dbFetchCustomers, dbFetchCustomerById, dbRefreshCustomerFinancialState, dbFetchCashbookTransactionById, dbRecordCustomerPayment, dbAdjustCustomerDebt, dbFetchCustomerOrderHistory, dbFetchCustomersOrderHistory, dbFetchRevertibleOrderAmendments, dbRevertOrderAmendment, dbFetchCustomerDebtOrderEventSnapshot, dbFetchOrdersForHistoryRange, isCloudActive } from '../services/supabase.js?v=20261126-purchase-edit-v1';
-import { renderAll } from '../main.js?v=20261126-purchase-edit-v1';
-import { applyActivePriceListToInvoice, resetInvoiceCustomer } from './invoice.js?v=20261126-purchase-edit-v1';
-import { addCashbookTransaction } from './so_quy.js?v=20261126-purchase-edit-v1';
+import { dbSaveCustomer, dbDeleteCustomer, dbDeleteCustomersBulk, dbSaveCustomersBulk, dbImportCustomerFinancialBaselines, dbFetchCustomers, dbFetchCustomerById, dbRefreshCustomerFinancialState, dbReadCashbookDetail, dbRecordCustomerPayment, dbAdjustCustomerDebt, dbFetchCustomerOrderHistory, dbFetchCustomersOrderHistory, dbFetchRevertibleOrderAmendments, dbRevertOrderAmendment, dbFetchCustomerDebtOrderEventSnapshot, dbFetchOrdersForHistoryRange, isCloudActive } from '../services/supabase.js?v=20261127-debt-receipt-v1';
+import { getCashbookDisplayCode } from '../domain/cashbook.js?v=20261127-debt-receipt-v1';
+import { renderAll } from '../main.js?v=20261127-debt-receipt-v1';
+import { applyActivePriceListToInvoice, resetInvoiceCustomer } from './invoice.js?v=20261127-debt-receipt-v1';
+import { addCashbookTransaction } from './so_quy.js?v=20261127-debt-receipt-v1';
 import {
   getOrderFinancialBreakdown,
   isSalesReturnActive,
   getSalesReturnRefundAmount
-} from '../domain/order-financials.js?v=20261126-purchase-edit-v1';
-import { buildCustomerDebtDisplayHistory, collectCustomerDebt, getCustomerDebtBusinessDate, getCustomerDebtPostingDate, getCustomerTotalPayments, withCustomerReturnDocuments } from '../domain/customer-debt.js?v=20261126-purchase-edit-v1';
+} from '../domain/order-financials.js?v=20261127-debt-receipt-v1';
+import { buildCustomerDebtDisplayHistory, collectCustomerDebt, getCustomerDebtBusinessDate, getCustomerDebtPostingDate, getCustomerTotalPayments, withCustomerReturnDocuments } from '../domain/customer-debt.js?v=20261127-debt-receipt-v1';
 import { businessDateKey, parseExcelDate } from '../domain/import-date.js';
 import { buildCustomerImportColumnMap, normalizeExcelHeader, normalizeExcelSheetName } from '../domain/customer-import-columns.js';
 import { customerDateKey, customerDaysSince, finiteCustomerNumber, normalizeCustomerSearch, queryCustomerRows } from '../domain/customer-query.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261126-purchase-edit-v1';
-import { renderDealerSupportHistory } from './dealer-support.js?v=20261126-purchase-edit-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261127-debt-receipt-v1';
+import { renderDealerSupportHistory } from './dealer-support.js?v=20261127-debt-receipt-v1';
 
 let pendingCustomerPaymentKey = '';
 let customerDebtAdjustmentsHidden = false;
 let customerDetailRequest = 0;
+let debtSourceRequest = 0;
 let customerFormSession = 0;
 let customerSaveInFlight = false;
 const customerDebtHistoryPager = createListPagination('customer-debt-history-pagination');
@@ -2171,6 +2173,7 @@ export function setupCustomerManagement() {
   if (closeDetailFooterBtn) closeDetailFooterBtn.addEventListener('click', closeCustomerDetailModal);
 
   const closeDebtSourceModal = () => {
+    ++debtSourceRequest;
     document.getElementById('customer-debt-source-modal')?.classList.remove('active');
   };
   document.getElementById('btn-close-customer-debt-source')?.addEventListener('click', closeDebtSourceModal);
@@ -3635,12 +3638,14 @@ function getCustomerDebtSource(historyEntry = {}) {
   const returnId = historyEntry.salesReturnId || historyEntry.sales_return_id;
   const type = historyEntry.transactionType || historyEntry.transaction_type || historyEntry.type;
   if (returnId && ['return', 'return_cancel', 'return_amend'].includes(type)) return { kind: 'return', id: String(returnId) };
-  const orderId = historyEntry.orderId || historyEntry.order_id;
-  if (orderId) return { kind: 'order', id: String(orderId) };
   const cashbookId = historyEntry.cashbookTransactionId || historyEntry.cashbook_transaction_id;
+  const orderId = historyEntry.orderId || historyEntry.order_id;
+  if (cashbookId && orderId && type === 'payment' && ['admin', 'accounting'].includes(state.currentUser?.role)) {
+    return { kind: 'cashbook', id: String(cashbookId) };
+  }
+  if (orderId) return { kind: 'order', id: String(orderId) };
   if (cashbookId) return { kind: 'cashbook', id: String(cashbookId) };
-  const salesReturnId = historyEntry.salesReturnId || historyEntry.sales_return_id;
-  if (salesReturnId) return { kind: 'return', id: String(salesReturnId) };
+  if (returnId) return { kind: 'return', id: String(returnId) };
   return null;
 }
 
@@ -3656,15 +3661,6 @@ function debtSourceMeta(label, value) {
   return `<div style="padding:0.7rem; border:1px solid var(--border-color); border-radius:7px; background:rgba(255,255,255,0.02);"><div style="font-size:0.7rem; color:var(--text-muted); text-transform:uppercase;">${escapeCustomerHtml(label)}</div><div style="font-weight:600; margin-top:3px;">${escapeCustomerHtml(value || '-')}</div></div>`;
 }
 
-function getCachedCashbookTransactions() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem('billing_system_cashbook_transactions') || '[]');
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (_error) {
-    return [];
-  }
-}
-
 async function openCustomerDebtSourceDetail(source, historyEntry, customer) {
   if (!source) return;
   const modal = document.getElementById('customer-debt-source-modal');
@@ -3674,7 +3670,14 @@ async function openCustomerDebtSourceDetail(source, historyEntry, customer) {
   const cashbookSection = document.getElementById('customer-debt-source-cashbook');
   if (!modal || !loading || !content || !orderSection || !cashbookSection) return;
 
+  const request = ++debtSourceRequest;
+  const user = state.currentUser;
+  const role = user?.role;
+  const epoch = state.retentionEpoch;
+  const current = () => request === debtSourceRequest && state.currentUser === user
+    && state.currentUser?.role === role && state.retentionEpoch === epoch;
   modal.classList.add('active');
+  document.getElementById('customer-debt-source-title').innerText = 'Chi tiết chứng từ';
   loading.style.display = 'block';
   content.style.display = 'none';
   orderSection.style.display = 'none';
@@ -3685,6 +3688,7 @@ async function openCustomerDebtSourceDetail(source, historyEntry, customer) {
       const ledgerId = historyEntry.orderEventLedgerId || historyEntry.id || historyEntry.ledgerId || historyEntry.ledger_id;
       if (!ledgerId) throw new Error('Không xác định được giao dịch công nợ để kiểm tra chứng từ.');
       const eventSnapshot = await dbFetchCustomerDebtOrderEventSnapshot(ledgerId);
+      if (!current()) return;
       if (!eventSnapshot?.available
         || String(eventSnapshot.order_id || '') !== source.id
         || String(eventSnapshot.customer_id) !== String(customer?.id || historyEntry.customerId || historyEntry.customer_id || '')) {
@@ -3739,18 +3743,18 @@ async function openCustomerDebtSourceDetail(source, historyEntry, customer) {
       document.getElementById('customer-debt-source-note').innerText = order.notes || historyEntry.note || '-';
       orderSection.style.display = 'block';
     } else if (source.kind === 'cashbook') {
-      let transactions = getCachedCashbookTransactions();
-      let transaction = transactions.find(item => String(item.cloudId || item.id) === source.id);
-      if (!transaction) {
-        transaction = await dbFetchCashbookTransactionById(source.id);
-      }
+      const transaction = await dbReadCashbookDetail(source.id);
+      if (!current()) return;
       if (!transaction) throw new Error(`Không tìm thấy phiếu thu/chi ${source.id} trong phạm vi được xem.`);
-
-      document.getElementById('customer-debt-source-title').innerText = `Chi tiết phiếu ${transaction.id}`;
+      if (transaction.customerId && customer?.id && String(transaction.customerId) !== String(customer.id)) {
+        throw new Error('Phiếu thu/chi hiện thuộc khách hàng khác. Vui lòng đối chiếu lại chứng từ.');
+      }
+      const code = getCashbookDisplayCode(transaction);
+      document.getElementById('customer-debt-source-title').innerText = `Chi tiết phiếu ${transaction.type === 'chi' ? 'chi' : 'thu'} ${code}`;
       document.getElementById('customer-debt-source-meta').innerHTML = [
-        debtSourceMeta('Mã phiếu', transaction.id),
+        debtSourceMeta('Mã phiếu', code),
         debtSourceMeta('Loại', transaction.type === 'chi' ? 'Phiếu chi' : 'Phiếu thu'),
-        debtSourceMeta('Thời gian', formatDateOnly(transaction.date)),
+        debtSourceMeta('Thời gian', transaction.date && formatExportDateTime(transaction.date)),
         debtSourceMeta('Trạng thái', transaction.status || '-')
       ].join('');
       cashbookSection.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0.75rem;">${debtSourceMeta('Người nộp/nhận', transaction.partner)}${debtSourceMeta('Loại thu chi', transaction.category)}${debtSourceMeta('Phương thức', transaction.method === 'bank' ? 'Ngân hàng' : transaction.method === 'wallet' ? 'Ví điện tử' : 'Tiền mặt')}${debtSourceMeta('Giá trị', formatCurrency(transaction.value || 0))}</div>`;
@@ -3772,13 +3776,16 @@ async function openCustomerDebtSourceDetail(source, historyEntry, customer) {
       document.getElementById('customer-debt-source-note').innerText = salesReturn?.reason || historyEntry.note || '-';
     }
   } catch (error) {
+    if (!current()) return;
     document.getElementById('customer-debt-source-title').innerText = 'Không thể mở chứng từ';
     document.getElementById('customer-debt-source-meta').innerHTML = `<div style="grid-column:1/-1; padding:1rem; color:var(--color-danger); text-align:center;">${escapeCustomerHtml(error.message || 'Không tìm thấy dữ liệu.')}</div>`;
     document.getElementById('customer-debt-source-note').innerText = historyEntry.note || historyEntry.notes || '-';
   } finally {
-    loading.style.display = 'none';
-    content.style.display = 'block';
-    safeCreateIcons();
+    if (current()) {
+      loading.style.display = 'none';
+      content.style.display = 'block';
+      safeCreateIcons();
+    }
   }
 }
 

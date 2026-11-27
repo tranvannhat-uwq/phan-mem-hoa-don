@@ -69,6 +69,7 @@ test('customer detail modal requests the folded event and displays the current z
   const elements = new Map();
   let requestedId;
   const context = {
+    state: { currentUser: { role: 'accounting' }, retentionEpoch: 1 },
     document: {getElementById(id) {
       if (!elements.has(id)) elements.set(id, {style: {}, classList: {add() {}}});
       return elements.get(id);
@@ -83,7 +84,7 @@ test('customer detail modal requests the folded event and displays the current z
     formatCurrency: value => String(value), formatDateOnly: value => String(value),
     escapeCustomerHtml: value => String(value), safeCreateIcons() {}
   };
-  vm.runInNewContext(`${modalSource}; this.open = openCustomerDebtSourceDetail;`, context);
+  vm.runInNewContext(`let debtSourceRequest = 0; ${modalSource}; this.open = openCustomerDebtSourceDetail;`, context);
   await context.open({kind: 'order', id: 'sale'},
     {id: 'original', orderEventLedgerId: 'DTX-OAM-sale-0001'}, {id: 'buyer'});
   assert.equal(requestedId, 'DTX-OAM-sale-0001');
