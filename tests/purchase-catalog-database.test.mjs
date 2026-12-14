@@ -3,7 +3,7 @@ import test,{before,after} from 'node:test';
 import {readFile,readdir} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 
-let db;
+let db,upgradeBefore,upgradeAfter;
 const admin='a1050000-0000-4000-8000-000000000001';
 const accounting='a1050000-0000-4000-8000-000000000002';
 const sale='a1050000-0000-4000-8000-000000000003';
@@ -15,6 +15,13 @@ async function as(id=admin,role='authenticated'){
   await db.exec(`SET ROLE ${role}`);
 }
 const query=async(filters={})=>(await db.query('SELECT public.rpc_purchase_catalog($1::jsonb) AS result',[JSON.stringify(filters)])).rows[0].result;
+async function businessSnapshot(){
+  const result={};
+  for(const table of ['products','bom_items','inventory_balances','inventory_movements','purchases','purchase_items','purchase_payments','cashbook_transactions']){
+    result[table]=(await db.query(`SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb) AS rows FROM public.${table} t`)).rows[0].rows;
+  }
+  return result;
+}
 
 before(async()=>{
   db=new PGlite();
@@ -46,12 +53,57 @@ before(async()=>{
       ('shell-other-brand','VỎ THÙNG NT-B1','VỎ THÙNG NT-B1','Sơn siêu bóng nội thất cao cấp','NANO10 MN','Bộ',51000,true,false),
       ('shell-can','VỎ LON NT-B1','VỎ LON NT-B1','Sơn siêu bóng nội thất cao cấp','NANO10 MB','Bộ',20000,true,false),
       ('shell-off','VỎ THÙNG OFF',NULL,'Ngừng sử dụng','NANO10 MB','Bộ',1,false,false),
-      ('shell-old','VỎ THÙNG OLD',NULL,'Mã cũ','NANO10 MB','Bộ',1,true,true);
+      ('shell-old','VỎ THÙNG OLD',NULL,'Mã cũ','NANO10 MB','Bộ',1,true,true),
+      ('colour-mb','1300-1001 C','1300-1001 C','Màu vàng','NANO10 MB','Lít',123456,true,false),
+      ('colour-mn','1300-1001 C','1300-1001 C','Màu vàng','NANO10 MN','Lít',127800,true,false),
+      ('colour-fallback','1300-1201 L',NULL,'Màu nâu đất','MUTSUTEC NANO','Lít',120000,true,false),
+      ('colour-blank','1300-0302 T','  ','Màu vàng','TĐKAW NANO','Lít',130000,true,false),
+      ('colour-inactive','1300-OFF',NULL,'Ngừng sử dụng','NANO10 MB','Lít',1,false,false),
+      ('colour-legacy','1300-OLD',NULL,'Mã cũ','NANO10 MB','Lít',1,true,true);
     INSERT INTO public.bom_items(code,name,kind,base_unit,purchase_unit,purchase_to_base) VALUES
       ('BB-THUNG-18L-01','VỎ THÙNG 18 LÍT LOẠI 1','packaging','cái','cái',1),
-      ('NL-TIO2','Titan trắng','raw','kg','bao',25);`);
+      ('NL-TIO2','Titan trắng','raw','kg','bao',25);
+    INSERT INTO public.inventory_balances(product_id,quantity,minimum_quantity) VALUES('colour-mn',217.72,2);
+    INSERT INTO public.inventory_movements(product_id,delta,balance_after,kind) VALUES('colour-mn',217.72,217.72,'receipt');`);
+  upgradeBefore=await businessSnapshot();
+  await db.exec(await read('0144_purchase_inventory_product_catalog.sql'));
+  upgradeAfter=await businessSnapshot();
 });
 after(async()=>{await db?.close();});
+
+test('upgrading the purchase catalogue preserves existing product, stock and accounting rows exactly',()=>{
+  assert.deepEqual(upgradeAfter,upgradeBefore);
+});
+
+test('1300 finds active inventory colour SKUs with exact codes, brands, purchase units and prices',async()=>{
+  await as(accounting);
+  const result=await query({query:'1300'});
+  assert.equal(result.rows.length,4);
+  assert.ok(result.rows.every(row=>row.source==='product'&&row.purchase_unit==='Lít'));
+  const yellow=result.rows.filter(row=>row.code==='1300-1001 C');
+  assert.deepEqual(new Set(yellow.map(row=>row.brand)),new Set(['NANO10 MB','NANO10 MN']));
+  assert.equal(new Set(yellow.map(row=>row.id)).size,2);
+  assert.equal(Number(yellow.find(row=>row.brand==='NANO10 MN').unit_price),127800);
+  assert.equal((await query({query:'1300 1201 mutsutec'})).rows[0].code,'1300-1201 L');
+  assert.equal((await query({query:'1300 tdkaw'})).rows[0].code,'1300-0302 T');
+  assert.equal((await query({query:'1300 off'})).rows.length,0);
+  assert.equal((await query({query:'1300 old'})).rows.length,0);
+  // Finished paint uses its real SKU, never a generated shell identity.
+  assert.equal((await query({query:'NT-B1-THUNG'})).rows[0].product_id,'paint-b1');
+});
+
+test('1300 cursor paging includes distinct brand identities and product-code fallbacks',async()=>{
+  await as();
+  let cursor=null;const ids=[];
+  do {
+    const result=await query({query:'1300',limit:1,cursor});
+    assert.equal(result.rows.length,1);
+    ids.push(result.rows[0].product_id);
+    assert.ok(ids.length<=4,'cursor must advance');
+    cursor=result.hasMore?result.nextCursor:null;
+  }while(cursor);
+  assert.deepEqual(new Set(ids),new Set(['colour-mb','colour-mn','colour-fallback','colour-blank']));
+});
 
 test('vỏ thùng NT lists actual product shell codes and paint descriptions, not generic or paint SKU shells',async()=>{
   await as();
@@ -96,13 +148,11 @@ test('cursor paging remains complete for shells sharing the same code across bra
 
 test('reading the purchase catalogue does not create or alter products, stock or packaging materials',async()=>{
   await db.exec('RESET ROLE');
-  const before=(await db.query(`SELECT (SELECT count(*) FROM public.bom_items) AS materials,
-    (SELECT count(*) FROM public.products) AS products,(SELECT count(*) FROM public.inventory_movements) AS movements`)).rows[0];
-  await as();await query({query:'vỏ'});await query({query:''});
+  const before=await businessSnapshot();
+  await as();await query({query:'vỏ'});await query({query:''});await query({query:'1300'});
   await assert.rejects(db.query('SELECT public.rpc_bom_add_product_packaging()'),/lấy trực tiếp từ Danh sách sản phẩm/);
   await db.exec('RESET ROLE');
-  const after=(await db.query(`SELECT (SELECT count(*) FROM public.bom_items) AS materials,
-    (SELECT count(*) FROM public.products) AS products,(SELECT count(*) FROM public.inventory_movements) AS movements`)).rows[0];
+  const after=await businessSnapshot();
   assert.deepEqual(after,before);
 });
 

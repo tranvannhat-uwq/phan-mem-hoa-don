@@ -7,8 +7,8 @@ import {
   dbEditPurchase,
   dbGetPurchaseForEdit,
   dbRecordSupplierPayment
-} from '../services/supabase.js?v=20261127-cashbook-view-v1';
-import { bomGateway } from '../services/bom.js?v=20261127-cashbook-view-v1';
+} from '../services/supabase.js?v=20261214-purchase-catalog-v1';
+import { bomGateway } from '../services/bom.js?v=20261214-purchase-catalog-v1';
 
 let pendingPurchaseKey = '';
 let purchaseItemRowSequence = 0;
@@ -56,8 +56,8 @@ function itemRow(item = {}) {
       <td><input type="text" class="purchase-entry-code" value="${escapeHtml(item.code || '')}" required placeholder="Mã hàng" ${manual ? '' : 'readonly'}></td>
       <td>
         <div class="purchase-entry-material-picker">
-          <input type="${manual ? 'text' : 'search'}" class="purchase-entry-name ${manual ? '' : 'purchase-entry-material-search'}" value="${escapeHtml(item.name || '')}" required placeholder="${manual ? 'Tên hàng hóa/dịch vụ' : 'Tìm mã hoặc tên vật tư...'}" autocomplete="off" ${manual ? '' : `role="combobox" aria-autocomplete="list" aria-controls="${resultsId}" aria-expanded="false"`}>
-          <div class="purchase-entry-material-results" id="${resultsId}" role="listbox" aria-label="Kết quả vật tư" hidden></div>
+          <input type="${manual ? 'text' : 'search'}" class="purchase-entry-name ${manual ? '' : 'purchase-entry-material-search'}" value="${escapeHtml(item.name || '')}" required placeholder="${manual ? 'Tên hàng hóa/dịch vụ' : 'Tìm mã, tên hàng hoặc hãng...'}" autocomplete="off" ${manual ? '' : `role="combobox" aria-autocomplete="list" aria-controls="${resultsId}" aria-expanded="false"`}>
+          <div class="purchase-entry-material-results" id="${resultsId}" role="listbox" aria-label="Kết quả hàng hóa và vật tư" hidden></div>
         </div>
         <div class="purchase-entry-item-source"><span>${manual ? 'Nhập tay' : 'Từ danh mục'}</span><button type="button" class="purchase-entry-switch-source">${manual ? 'Chọn danh mục' : 'Nhập tay'}</button></div>
       </td>
@@ -121,7 +121,7 @@ function purchaseModal(purchase) {
             <section class="purchase-entry-card purchase-entry-items-card">
               <div class="purchase-entry-section-heading purchase-entry-items-heading">
                 <span class="purchase-entry-step">02</span>
-                <div><h4>Hàng hóa / dịch vụ</h4><p>Chọn mã vỏ từ Danh sách sản phẩm, vật tư hoặc nhập tay, rồi điền số lượng và đơn giá.</p></div>
+                <div><h4>Hàng hóa / dịch vụ</h4><p>Chọn mã hàng trong Danh sách sản phẩm hoặc vật tư. Có thể tìm theo mã, tên hàng và hãng, hoặc nhập tay.</p></div>
                 <div class="purchase-entry-item-actions">
                   <button type="button" class="btn btn-secondary purchase-entry-add-row" id="btn-add-purchase-item-row"><i data-lucide="plus"></i><span>Thêm dòng</span></button>
                 </div>
@@ -303,7 +303,7 @@ function searchPurchaseMaterials(row, immediate = false) {
   const results = row.querySelector('.purchase-entry-material-results');
   const query = search.value.trim().slice(0, 80);
   results.hidden = false;
-  results.innerHTML = '<p class="purchase-entry-material-message">Đang tìm vật tư…</p>';
+  results.innerHTML = '<p class="purchase-entry-material-message">Đang tìm hàng hóa và vật tư…</p>';
   search.setAttribute('aria-expanded', 'true');
   search.removeAttribute('aria-activedescendant');
   row.materialSearchTimer = setTimeout(async () => {
@@ -318,7 +318,7 @@ function searchPurchaseMaterials(row, immediate = false) {
       }
       results.innerHTML = materials.length
         ? `${materials.map((item, index) => `<button type="button" class="purchase-entry-material-option" role="option" id="${results.id}-option-${index}" data-item-id="${escapeHtml(item.id)}"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.code)}${item.brand ? ` · ${escapeHtml(item.brand)}` : ''} · ĐVT mua: ${escapeHtml(item.purchase_unit || item.base_unit || '')}${Number(item.unit_price) > 0 ? ` · Giá nhập: ${formatCurrency(item.unit_price)}` : ''}</small></button>`).join('')}${data.hasMore ? '<p class="purchase-entry-material-message">Nhập thêm mã hoặc tên để thu hẹp kết quả.</p>' : ''}`
-        : '<p class="purchase-entry-material-message">Không thấy vật tư phù hợp. Có thể chọn Nhập tay.</p>';
+        : '<p class="purchase-entry-material-message">Không thấy hàng hóa hoặc vật tư phù hợp. Có thể chọn Nhập tay.</p>';
       setPurchaseMaterialActiveOption(row, 0);
     } catch (error) {
       if (!row.isConnected || row.materialSearchSequence !== sequence) return;
@@ -363,8 +363,8 @@ function switchPurchaseItemMode(row, { mode = row.dataset.mode === 'material' ? 
   row.querySelector('.purchase-entry-unit').readOnly = !manual;
   name.type = manual ? 'text' : 'search';
   name.classList.toggle('purchase-entry-material-search', !manual);
-  name.placeholder = manual ? 'Tên hàng hóa/dịch vụ' : 'Tìm mã hoặc tên vật tư...';
-  name.setCustomValidity(manual || !name.value.trim() ? '' : 'Chọn vật tư trong danh sách gợi ý hoặc chuyển sang Nhập tay.');
+  name.placeholder = manual ? 'Tên hàng hóa/dịch vụ' : 'Tìm mã, tên hàng hoặc hãng...';
+  name.setCustomValidity(manual || !name.value.trim() ? '' : 'Chọn hàng hóa hoặc vật tư trong danh sách gợi ý hoặc chuyển sang Nhập tay.');
   const results = row.querySelector('.purchase-entry-material-results');
   results.innerHTML = '';
   results.hidden = true;
@@ -378,7 +378,7 @@ function switchPurchaseItemMode(row, { mode = row.dataset.mode === 'material' ? 
   }
   const source = row.querySelector('.purchase-entry-item-source span');
   source.textContent = manual ? 'Nhập tay' : 'Từ danh mục';
-  source.title = automatic ? 'Tự chuyển sang nhập tay vì không tìm thấy vật tư phù hợp.' : '';
+  source.title = automatic ? 'Tự chuyển sang nhập tay vì không tìm thấy hàng hóa hoặc vật tư phù hợp.' : '';
   row.querySelector('.purchase-entry-switch-source').textContent = manual ? 'Chọn danh mục' : 'Nhập tay';
   if (focus || wasFocused) {
     name.focus();
@@ -642,7 +642,7 @@ function attachEvents(panel, modal) {
         row.dataset.catalogId = '';
         row.querySelector('.purchase-entry-code').value = '';
         row.querySelector('.purchase-entry-unit').value = '';
-        search.setCustomValidity('Chọn vật tư trong danh sách gợi ý hoặc chuyển sang Nhập tay.');
+        search.setCustomValidity('Chọn hàng hóa hoặc vật tư trong danh sách gợi ý hoặc chuyển sang Nhập tay.');
         searchPurchaseMaterials(row);
       }
       updateTotals(modal);
@@ -700,7 +700,7 @@ function attachEvents(panel, modal) {
         .find(row => row.dataset.mode === 'material' && !row.dataset.catalogId);
       if (unselectedMaterial) {
         const search = unselectedMaterial.querySelector('.purchase-entry-material-search');
-        search.setCustomValidity('Chọn vật tư trong danh sách gợi ý hoặc chuyển sang Nhập tay.');
+        search.setCustomValidity('Chọn hàng hóa hoặc vật tư trong danh sách gợi ý hoặc chuyển sang Nhập tay.');
         search.reportValidity();
         search.focus();
         return;

@@ -3,9 +3,9 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const source=readFileSync(new URL('../js/components/purchases.js',import.meta.url),'utf8');
-function harness(rows,price='0'){
+function harness(rows,price='0',query='vỏ thùng nt'){
   const requests=[],pending=[];
-  const search={value:'vỏ thùng nt',setAttribute(){},removeAttribute(){},setCustomValidity(){},focus(){}};
+  const search={value:query,setAttribute(){},removeAttribute(){},setCustomValidity(){},focus(){}};
   const results={id:'catalog-results',innerHTML:'',hidden:true};
   const fields={'.purchase-entry-material-search':search,'.purchase-entry-material-results':results,
     '.purchase-entry-code':{value:''},'.purchase-entry-unit':{value:''},
@@ -49,4 +49,20 @@ test('selecting a product shell preserves a price already entered by accounting 
   assert.match(h.results.innerHTML,/&lt;script&gt;/);
   h.context.choosePurchaseMaterial(h.row,product.id);
   assert.equal(h.fields['.purchase-entry-price'].value,'49000');
+});
+
+test('1300 selects the exact colour SKU and brand rather than another product sharing its code',async()=>{
+  const mb={...product,id:'product:colour-mb',code:'1300-1001 C',name:'Màu vàng',brand:'NANO10 MB',purchase_unit:'Lít',unit_price:123456};
+  const mn={...mb,id:'product:colour-mn',brand:'NANO10 MN',unit_price:127800};
+  const h=harness([mb,mn],'0','1300');await h.searchItems();
+  assert.equal(h.requests[0].query,'1300');
+  assert.equal(h.row.dataset.mode,'material');
+  assert.match(h.results.innerHTML,/NANO10 MB/);
+  assert.match(h.results.innerHTML,/NANO10 MN/);
+  h.context.choosePurchaseMaterial(h.row,mn.id);
+  assert.equal(h.row.dataset.catalogId,mn.id);
+  assert.equal(h.fields['.purchase-entry-code'].value,'1300-1001 C');
+  assert.equal(h.fields['.purchase-entry-unit'].value,'Lít');
+  assert.equal(h.fields['.purchase-entry-price'].value,127800);
+  assert.equal(h.search.value,'1300-1001 C · Màu vàng · NANO10 MN');
 });

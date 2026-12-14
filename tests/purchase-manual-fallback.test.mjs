@@ -66,7 +66,7 @@ test('manual source buttons preserve existing field values in both directions', 
   assert.equal(h.name.value, 'Vật tư chưa có <mới>');
   assert.equal(h.fields['.purchase-entry-unit'].value, 'kg');
   assert.equal(h.fields['.purchase-entry-code'].readOnly, true);
-  assert.match(h.name.error, /Chọn vật tư/); assert.equal(h.name.attrs.role, 'combobox');
+  assert.match(h.name.error, /Chọn hàng hóa hoặc vật tư/); assert.equal(h.name.attrs.role, 'combobox');
 });
 
 test('blank queries, selected catalog items, more results and request failures do not trigger fallback', async () => {
