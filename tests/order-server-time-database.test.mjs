@@ -31,6 +31,7 @@ test('automatic confirmation uses the precise database clock, stable retries and
     assert.equal(retry.order.id, result.order.id);
     await db.exec('RESET ROLE');
     const timestamp = await scalar(db, 'SELECT order_date AS value FROM public.orders WHERE id=$1', [result.order.id]);
+    assert.equal(await scalar(db, 'SELECT order_date = confirmed_at AND order_date = created_at AS value FROM public.orders WHERE id=$1', [result.order.id]), true);
     assert.ok(Math.abs(new Date(timestamp).getTime() - Date.now()) < 10000);
     await asActor(db, actor);
     const manualDate = await scalar(db, "SELECT date_trunc('minute',now()-interval '1 day') AS value");

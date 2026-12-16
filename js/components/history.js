@@ -1,20 +1,20 @@
 import { state } from '../state.js';
 import { showToast, formatCurrency, formatNumber, safeCreateIcons, formatDateTime, isSameUser, getManagerDisplayName, getCustomerName, getUserById, getUserDisplayName, getCompanyName, normalizeCompanyId, getCompanyIdByBrand, getCanonicalBrandName } from '../utils.js';
-import { dbDeleteOrder, dbDeleteAllOrders, dbCancelOrder, dbRefreshCustomerFinancialState, dbUpdateOrderNotes, dbLoadOrdersForHistoryRange, dbSearchOrdersForHistory, cacheOrdersLocally } from '../services/supabase.js?v=20261216-order-server-time-v1';
-import { ensurePanelCloudData, renderAll } from '../main.js?v=20261216-order-server-time-v1';
-import { openPrintTypeModal, resetInvoiceBuilder, syncInvoiceBusinessDateControl } from './invoice.js?v=20261216-order-server-time-v1';
-import { openHistoryOrderExportModal } from './customers.js?v=20261216-order-server-time-v1';
+import { dbDeleteOrder, dbDeleteAllOrders, dbCancelOrder, dbRefreshCustomerFinancialState, dbUpdateOrderNotes, dbLoadOrdersForHistoryRange, dbSearchOrdersForHistory, cacheOrdersLocally } from '../services/supabase.js?v=20261216-order-server-time-v2';
+import { ensurePanelCloudData, renderAll } from '../main.js?v=20261216-order-server-time-v2';
+import { openPrintTypeModal, resetInvoiceBuilder, syncInvoiceBusinessDateControl } from './invoice.js?v=20261216-order-server-time-v2';
+import { openHistoryOrderExportModal } from './customers.js?v=20261216-order-server-time-v2';
 import {
   getOrderFinancialBreakdown,
   isOrderIncludedInFinancialSummary,
   calculateHistoryFinancialSummary,
   isSalesReturnActive
-} from '../domain/order-financials.js?v=20261216-order-server-time-v1';
+} from '../domain/order-financials.js?v=20261216-order-server-time-v2';
 import { getOrderDisplayCode } from '../domain/order-display.js';
 import { matchesHistoryOrderStatuses } from '../domain/order-status.js';
-import { currentBusinessDateTimeInputValue, orderDateToDateTimeInputValue } from '../domain/order-business-date.js?v=20261216-order-server-time-v1';
+import { currentBusinessDateTimeInputValue, orderDateToDateTimeInputValue, formatOrderBusinessDateTime, orderWeekWindow, getOrderServerTime, currentBusinessDateInputValue } from '../domain/order-business-date.js?v=20261216-order-server-time-v2';
 import { normalizeOrderItemsForEditing, resolveOrderCustomerForEditing } from '../domain/order-edit.js';
-import { getApplicablePriceList, normalizePriceListType, PRICE_LIST_TYPES } from '../domain/pricing.js?v=20261216-order-server-time-v1';
+import { getApplicablePriceList, normalizePriceListType, PRICE_LIST_TYPES } from '../domain/pricing.js?v=20261216-order-server-time-v2';
 
 const selectedHistoryOrderIdsForExport = new Set();
 let historyFilterTimer = null;
@@ -156,19 +156,10 @@ function setupHistoryColumnPicker() {
   applyHistoryColumnVisibility();
 }
 
-function localDateStart(value) {
+function vietnamDateStart(value) {
   if (!value) return null;
-  const date = new Date(`${value}T00:00:00`);
+  const date = new Date(`${value}T00:00:00+07:00`);
   return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function getCurrentWeekWindow() {
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
-  const endExclusive = new Date(start);
-  endExclusive.setDate(endExclusive.getDate() + 7);
-  return { start, endExclusive };
 }
 
 function getHistoryDateWindow() {
@@ -176,32 +167,32 @@ function getHistoryDateWindow() {
   let start = null;
   let endExclusive = null;
   if (mode === 'week') {
-    ({ start, endExclusive } = getCurrentWeekWindow());
+    ({ start, endExclusive } = orderWeekWindow());
   } else if (mode === 'date') {
-    start = localDateStart(document.getElementById('history-filter-date')?.value);
+    start = vietnamDateStart(document.getElementById('history-filter-date')?.value);
     if (start) {
       endExclusive = new Date(start);
-      endExclusive.setDate(endExclusive.getDate() + 1);
+      endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
     }
   } else if (mode === 'month') {
     const value = document.getElementById('history-filter-month')?.value || '';
     if (/^\d{4}-\d{2}$/.test(value)) {
-      start = localDateStart(`${value}-01`);
-      endExclusive = new Date(start);
-      endExclusive.setMonth(endExclusive.getMonth() + 1);
+      start = vietnamDateStart(`${value}-01`);
+      const [year, month] = value.split('-').map(Number);
+      endExclusive = new Date(Date.UTC(year, month, 1, -7));
     }
   } else if (mode === 'year') {
     const year = Number(document.getElementById('history-filter-year')?.value);
     if (Number.isInteger(year) && year > 0) {
-      start = new Date(year, 0, 1);
-      endExclusive = new Date(year + 1, 0, 1);
+      start = vietnamDateStart(year + '-01-01');
+      endExclusive = vietnamDateStart((year + 1) + '-01-01');
     }
   } else if (mode === 'range') {
-    start = localDateStart(document.getElementById('history-filter-from')?.value);
-    const inclusiveEnd = localDateStart(document.getElementById('history-filter-to')?.value);
+    start = vietnamDateStart(document.getElementById('history-filter-from')?.value);
+    const inclusiveEnd = vietnamDateStart(document.getElementById('history-filter-to')?.value);
     if (inclusiveEnd) {
       endExclusive = new Date(inclusiveEnd);
-      endExclusive.setDate(endExclusive.getDate() + 1);
+      endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
     }
   }
   return {
@@ -591,25 +582,6 @@ export function setupHistoryPanel() {
   const filterRangeDiv = document.getElementById('history-filter-range');
   
   if (dateModeSelect) {
-    // Khởi tạo năm động (năm hiện tại lùi về 5 năm)
-    const currentYear = new Date().getFullYear();
-    filterYearSelect.innerHTML = '<option value="">-- Chọn năm --</option>';
-    for (let y = currentYear; y >= currentYear - 5; y--) {
-      const opt = document.createElement('option');
-      opt.value = y.toString();
-      opt.textContent = y.toString();
-      filterYearSelect.appendChild(opt);
-    }
-    filterYearSelect.value = currentYear.toString();
-    const today = new Date();
-    const localToday = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    filterDateInput.value = localToday;
-    filterMonthInput.value = localToday.slice(0, 7);
-    document.getElementById('history-filter-from').value = localToday;
-    document.getElementById('history-filter-to').value = localToday;
-
-
-
     dateModeSelect.addEventListener('change', () => {
       const mode = dateModeSelect.value;
       
@@ -840,10 +812,27 @@ function renderHistoryCreatorSuggestions() {
   suggestions.style.display = document.activeElement === input ? 'block' : 'none';
 }
 
+function initializeHistoryDates() {
+  const yearSelect = document.getElementById('history-filter-year');
+  const now = getOrderServerTime();
+  if (!yearSelect || !now || yearSelect.dataset.initialized) return;
+  const today = currentBusinessDateInputValue(now);
+  const year = Number(today.slice(0, 4));
+  yearSelect.innerHTML = '<option value="">-- Chọn năm --</option>';
+  for (let y = year; y >= year - 5; y--) yearSelect.add(new Option(String(y), String(y)));
+  yearSelect.value = String(year);
+  for (const id of ['history-filter-date', 'history-filter-from', 'history-filter-to']) {
+    document.getElementById(id).value ||= today;
+  }
+  document.getElementById('history-filter-month').value ||= today.slice(0, 7);
+  yearSelect.dataset.initialized = 'true';
+}
+
 export function renderHistoryOrders({ reuseFiltered = false } = {}) {
   const container = document.getElementById('history-orders-container');
   if (!container) return;
   
+  initializeHistoryDates();
   populateHistoryFilters();
 
   // Đồng bộ trạng thái active cho nút chuyển đổi giao diện
@@ -1082,7 +1071,7 @@ export function renderHistoryOrders({ reuseFiltered = false } = {}) {
             <div>${statusBadge}</div>
           </td>
           <td data-history-column="date" style="white-space: nowrap; color: var(--text-secondary); font-size: 0.8rem;">
-            ${formatDateTime(order.date)}
+            ${formatOrderBusinessDateTime(order.date)}
           </td>
           <td data-history-column="customer">
             <div style="font-weight: 600; color: var(--text-primary);">${escapeHistoryHtml(order.customerName)}</div>
@@ -1252,7 +1241,7 @@ export function renderHistoryOrders({ reuseFiltered = false } = {}) {
             
             <div class="order-meta" style="font-size: 0.85rem; color: var(--text-secondary); display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 1rem; border-bottom: 1px solid var(--border-color); padding-bottom: 0.75rem;">
               <div class="flex items-center gap-1"><i data-lucide="user" style="width:13px;height:13px;color: var(--color-primary);"></i> <span>Khách hàng: <strong>${order.customerName}</strong></span></div>
-              <div class="flex items-center gap-1"><i data-lucide="calendar" style="width:13px;height:13px;"></i> <span>Ngày lập: ${formatDateTime(order.date)}</span></div>
+              <div class="flex items-center gap-1"><i data-lucide="calendar" style="width:13px;height:13px;"></i> <span>Ngày lập: ${formatOrderBusinessDateTime(order.date)}</span></div>
               <div class="flex items-center gap-1"><i data-lucide="user-check" style="width:13px;height:13px;"></i> <span>Người tạo: ${creatorName}</span></div>
               <div class="flex items-center gap-1"><i data-lucide="users" style="width:13px;height:13px;"></i> <span>Kinh doanh quản lý: ${managerName}</span></div>
               <div class="flex items-center gap-1"><i data-lucide="tags" style="width:13px;height:13px;"></i> <span>Bảng giá: <strong style="color: var(--color-warning);">${escapeHistoryHtml(plName)}</strong></span></div>

@@ -1,21 +1,21 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime } from '../domain/order-business-date.js?v=20261216-order-server-time-v1';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261216-order-server-time-v2';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
 import { createApplicationEgressReporter } from '../domain/application-egress.js';
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261216-order-server-time-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261216-order-server-time-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261216-order-server-time-v2';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261216-order-server-time-v2';
 import { collectAllPages } from '../domain/pagination.js';
 import { createEgressMeter } from '../domain/egress-metrics.js';
-import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261216-order-server-time-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261216-order-server-time-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261216-order-server-time-v1';
+import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261216-order-server-time-v2';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261216-order-server-time-v2';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261216-order-server-time-v2';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261216-order-server-time-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261216-order-server-time-v2';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -1922,12 +1922,13 @@ export async function fetchCloudData(options = {}) {
 
     const fetchOrders = async () => {
       try {
+        const serverNow = await dbSyncOrderServerTime();
+        if (!isCurrentCloudRequest()) return;
         // Preserve the existing login cleanup behavior, but never delete rows
         // from a read-only Realtime catch-up refresh.
         if (!onlyDomains) {
           try {
-            const twoDaysAgo = new Date();
-            twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
+            const twoDaysAgo = new Date(serverNow.getTime() - 48 * 60 * 60 * 1000);
             await supabaseClient
               .from(tableDraftOrdersName)
               .delete()
@@ -1937,7 +1938,8 @@ export async function fetchCloudData(options = {}) {
           }
         }
 
-        const currentWeek = getCurrentLocalWeekRange();
+        const { start, endExclusive } = orderWeekWindow(serverNow);
+        const currentWeek = { startIso: start.toISOString(), endExclusiveIso: endExclusive.toISOString() };
         const [rawOrders, rawDrafts] = await Promise.all([
           fetchOrderRowsForHistoryWindow(currentWeek.startIso, currentWeek.endExclusiveIso),
           fetchFullTableData(tableDraftOrdersName)
@@ -4199,6 +4201,9 @@ function findPrintOnlyOrderPriceList(order) {
 }
 
 export async function dbSaveOrder(order) {
+  if (order.useServerTime && (!isCloudActive || !supabaseClient)) {
+    throw new Error('Cần kết nối Cloud để lấy đúng thời gian lên đơn.');
+  }
   const printOnlyList = findPrintOnlyOrderPriceList(order);
   if (printOnlyList) {
     showToast('Bảng giá này chưa được Kế toán cho phép lưu; chỉ có thể in và không được ghi công nợ.', 'warning');
@@ -5416,6 +5421,9 @@ async function recoverCommittedOrderAfterConfirmError(order) {
 }
 
 export async function dbConfirmOrder(order) {
+  if (order.useServerTime && (!isCloudActive || !supabaseClient)) {
+    throw new Error('Cần kết nối Cloud để lấy đúng thời gian lên đơn.');
+  }
   const printOnlyList = findPrintOnlyOrderPriceList(order);
   if (printOnlyList) {
     showToast('Bảng giá này chưa được Kế toán cho phép lưu; không thể chốt đơn hoặc ghi công nợ.', 'warning');

@@ -70,15 +70,23 @@ test('background clock sync updates automatic fields without replacing a manual 
   const clock = clockHarness('2036-01-01T00:00:00Z');
   let complete;
   const input = { value: '', disabled: false, dataset: { autoRefreshOnSave: 'true' } };
-  Object.assign(clock.context, { document: { getElementById: () => input },
+  const label = {};
+  let tick;
+  Object.assign(clock.context, { document: { getElementById: id => id === 'current-date-lbl' ? label : input },
+    window: { setTimeout: callback => { tick = callback; } }, clearTimeout: () => {},
+    state: { currentUser: {} }, isCloudActive: true,
     dbSyncOrderServerTime: () => new Promise(resolve => { complete = () => {
       clock.context.setOrderServerTime('2026-12-16T02:00:00Z');
       resolve(clock.context.getOrderServerTime());
     }; }) });
-  vm.runInContext(invoice.slice(invoice.indexOf('async function refreshInvoiceServerClock('), invoice.indexOf('function createClientUuid(')), clock.context);
+  vm.runInContext(invoice.slice(invoice.indexOf('let invoiceClockTimer;'), invoice.indexOf('function createClientUuid(')).replace('export ', ''), clock.context);
   let pending = clock.context.refreshInvoiceServerClock();
   complete(); await pending;
   assert.equal(input.value, '2026-12-16T09:00');
+  assert.equal(label.textContent, '16/12/2026');
+  clock.advance(60000);
+  tick();
+  assert.equal(input.value, '2026-12-16T09:01');
   pending = clock.context.refreshInvoiceServerClock();
   input.value = '2026-12-15T10:30';
   input.dataset.autoRefreshOnSave = 'false';
@@ -98,4 +106,52 @@ test('draft save writes the server timestamp instead of an incorrect client date
   assert.equal(persisted.created_at, '2026-12-16T02:30:45.123Z');
   await context.dbSaveOrder({ id: 'manual-time', date: '2026-12-15T10:30:00+07:00', status: 'draft', useServerTime: false });
   assert.equal(persisted.created_at, '2026-12-15T10:30:00+07:00');
+});
+
+test('Vietnam week and displayed time follow the server across Monday midnight', () => {
+  const clock = clockHarness('2036-03-01T00:00:00Z');
+  clock.context.setOrderServerTime('2026-12-20T16:59:59Z');
+  const before = clock.context.orderWeekWindow();
+  assert.equal(before.endExclusive.toISOString(), '2026-12-20T17:00:00.000Z');
+  clock.advance(1000);
+  const after = clock.context.orderWeekWindow();
+  assert.equal(after.start.toISOString(), before.endExclusive.toISOString());
+  assert.equal(after.endExclusive.toISOString(), '2026-12-27T17:00:00.000Z');
+  assert.equal(clock.context.formatOrderBusinessDateTime(after.start), '21/12/2026 00:00');
+});
+
+test('actual confirmation RPC omits the device clock and refuses offline automatic saves', async () => {
+  const dates = [];
+  const ctx = vm.createContext({ isCloudActive: true, state: { currentUser: { role: 'admin' } },
+    findPrintOnlyOrderPriceList: () => null, supabaseClient: { rpc: async (name, { p_order }) => {
+      assert.equal(name, 'rpc_confirm_order');
+      dates.push(p_order.date);
+      return { data: { success: true } };
+    } } });
+  vm.runInContext(service.slice(service.indexOf('export async function dbConfirmOrder('), service.indexOf('export async function dbAmendOrder(')).replace('export ', ''), ctx);
+  const automatic = { date: '2036-01-01T00:00:00Z', useServerTime: true };
+  const manual = { date: '2026-12-15T10:30:00+07:00', useServerTime: false };
+  await ctx.dbConfirmOrder(automatic);
+  await ctx.dbConfirmOrder(manual);
+  ctx.isCloudActive = false;
+  await assert.rejects(ctx.dbConfirmOrder(automatic), /kết nối Cloud/);
+  assert.deepEqual(dates, [null, manual.date]);
+});
+
+test('history day, month, year and range have Vietnam midnight boundaries', () => {
+  const history = readFileSync(new URL('../js/components/history.js', import.meta.url), 'utf8');
+  const { context } = clockHarness('2036-03-01T00:00:00Z');
+  const values = { 'history-filter-date': '2024-02-29', 'history-filter-month': '2024-02',
+    'history-filter-year': '2024', 'history-filter-from': '2024-02-01', 'history-filter-to': '2024-02-29' };
+  context.document = { getElementById: id => ({ value: values[id] }) };
+  vm.runInContext(history.slice(history.indexOf('function vietnamDateStart('), history.indexOf('async function reloadHistoryDateWindow(')), context);
+  for (const [mode, start, end] of [
+    ['date', '2024-02-28', '2024-02-29'], ['month', '2024-01-31', '2024-02-29'],
+    ['year', '2023-12-31', '2024-12-31'], ['range', '2024-01-31', '2024-02-29']
+  ]) {
+    values['history-date-mode'] = mode;
+    const window = context.getHistoryDateWindow();
+    assert.equal(window.startIso, start + 'T17:00:00.000Z');
+    assert.equal(window.endExclusiveIso, end + 'T17:00:00.000Z');
+  }
 });

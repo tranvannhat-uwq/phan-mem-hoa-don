@@ -65,6 +65,21 @@ export function orderDateToDateTimeInputValue(value, fallback = '') {
   return date && time ? `${date}T${time.slice(0, 5)}` : fallback;
 }
 
+export function formatOrderBusinessDateTime(value) {
+  const [date, time] = orderDateToDateTimeInputValue(value).split('T');
+  return date ? date.split('-').reverse().join('/') + ' ' + time : '';
+}
+
+export function orderWeekWindow(now = getOrderServerTime() || new Date()) {
+  const day = currentBusinessDateInputValue(now);
+  const daysSinceMonday = (new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  const start = new Date(day + 'T00:00:00+07:00');
+  start.setUTCDate(start.getUTCDate() - daysSinceMonday);
+  const endExclusive = new Date(start);
+  endExclusive.setUTCDate(endExclusive.getUTCDate() + 7);
+  return { start, endExclusive };
+}
+
 export function parseOrderBusinessDateTimeInput(value, now = new Date()) {
   const input = String(value || '').trim();
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(input);

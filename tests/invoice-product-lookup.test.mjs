@@ -68,6 +68,7 @@ function invoiceHarness(search) {
   const context = vm.createContext({
     ...catalog, state, input, list, console, setTimeout, clearTimeout,
     isCloudActive: true,
+    window: { addEventListener() {} },
     makeSelectSearchable() {},
     currentBusinessDateTimeInputValue: () => '',
     document: {
@@ -209,7 +210,7 @@ test('local fallback recognizes canonical brand IDs and spelling while retaining
 function serviceHarness(rpc) {
   const state = { currentUser: { ...actor }, brands };
   const calls = [];
-  const context = vm.createContext({ state, console, createEgressMeter: () => ({}) });
+  const context = vm.createContext({ state, console, createEgressMeter: () => ({}), createApplicationEgressReporter: () => ({}) });
   context.client = { async rpc(name, args) { calls.push({ name, args: json(args) }); return rpc(name, args); } };
   vm.runInContext(brandResolver + executable('js/services/supabase.js') + `
     supabaseClient = client; isCloudActive = true;
