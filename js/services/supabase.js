@@ -1,23 +1,42 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
+import { setOrderServerTime, getOrderServerTime } from '../domain/order-business-date.js?v=20261216-order-server-time-v1';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
 import { createApplicationEgressReporter } from '../domain/application-egress.js';
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261214-purchase-catalog-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261214-purchase-catalog-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261216-order-server-time-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261216-order-server-time-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createEgressMeter } from '../domain/egress-metrics.js';
-import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261214-purchase-catalog-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261214-purchase-catalog-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261214-purchase-catalog-v1';
+import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261216-order-server-time-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261216-order-server-time-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261216-order-server-time-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261214-purchase-catalog-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261216-order-server-time-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
+
+let orderClockScope = '';
+let orderClockSyncedAt = -Infinity;
+export async function dbSyncOrderServerTime({ force = false } = {}) {
+  if (!isCloudActive || !supabaseClient) throw new Error('Cần kết nối Cloud để lấy đúng thời gian lên đơn.');
+  const scope = getRetentionSessionScope();
+  if (!force && scope === orderClockScope && performance.now() - orderClockSyncedAt < 60000) {
+    const cached = getOrderServerTime();
+    if (cached) return cached;
+  }
+  const { data, error } = await supabaseClient.rpc('rpc_order_server_time');
+  if (error) throw new Error('Chưa lấy được thời gian máy chủ. Vui lòng thử lưu lại.');
+  if (scope !== getRetentionSessionScope()) throw new Error('Phiên đăng nhập đã thay đổi. Vui lòng thử lại.');
+  setOrderServerTime(data);
+  orderClockScope = scope;
+  orderClockSyncedAt = performance.now();
+  return getOrderServerTime();
+}
 
 // Counts only this Supabase client's HTTP responses. Realtime WebSocket and
 // static assets remain visible in the Supabase Usage dashboard, not here.
@@ -4207,6 +4226,7 @@ export async function dbSaveOrder(order) {
   if (isCloudActive && supabaseClient) {
     try {
       const targetTable = order.status === 'draft' ? tableDraftOrdersName : tableOrdersName;
+      if (order.useServerTime === true) order.date = (await dbSyncOrderServerTime({ force: true })).toISOString();
       const commonRow = {
         id: order.id,
         idempotency_key: order.idempotencyKey || null,
@@ -5316,7 +5336,7 @@ function buildOrderCommand(order) {
     draftId: order.draftId || null,
     customerId: order.customerId || null,
     customerName: order.customerName || '',
-    date: order.date || new Date().toISOString(),
+    date: order.useServerTime === true ? null : (order.date || null),
     notes: order.notes || '',
     pricelistId: order.pricelistId || null,
     priceListOverride: order.priceListOverride === true,
@@ -5432,7 +5452,7 @@ export async function dbConfirmOrder(order) {
         draftId: order.draftId || null,
         customerId: order.customerId || null,
         customerName: order.customerName || '',
-        date: order.date || new Date().toISOString(),
+        date: order.useServerTime === true ? null : (order.date || null),
         notes: order.notes || '',
         pricelistId: order.pricelistId || null,
         priceListOverride: order.priceListOverride === true,

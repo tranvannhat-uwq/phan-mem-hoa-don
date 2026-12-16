@@ -1,4 +1,17 @@
-export const ORDER_DATE_TIME_ZONE = 'Asia/Bangkok';
+export const ORDER_DATE_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+
+let serverClock = null;
+
+export function setOrderServerTime(value, monotonicNow = performance.now()) {
+  const timestamp = new Date(value).getTime();
+  if (value == null || !Number.isFinite(timestamp)) throw new Error('Thời gian máy chủ không hợp lệ.');
+  serverClock = { timestamp, monotonicNow };
+}
+
+export function getOrderServerTime(monotonicNow = performance.now()) {
+  if (!serverClock) return null;
+  return new Date(serverClock.timestamp + Math.max(0, monotonicNow - serverClock.monotonicNow));
+}
 
 export function canAdjustOrderBusinessDate(user) {
   return user?.role === 'admin' || user?.role === 'accounting';
@@ -35,7 +48,7 @@ export function currentBusinessDateInputValue(now = new Date()) {
   return datePartsInTimeZone(now);
 }
 
-export function currentBusinessDateTimeInputValue(now = new Date()) {
+export function currentBusinessDateTimeInputValue(now = getOrderServerTime() || new Date()) {
   const date = datePartsInTimeZone(now);
   const time = timePartsInTimeZone(now);
   return date && time ? `${date}T${time.slice(0, 5)}` : '';
@@ -84,7 +97,7 @@ export function parseOrderBusinessDateTimeInput(value, now = new Date()) {
 }
 
 export function resolveOrderBusinessDateTimeForSave(value, options = {}) {
-  const now = options.now instanceof Date ? options.now : new Date();
+  const now = options.now instanceof Date ? options.now : (getOrderServerTime() || new Date());
   const inputValue = options.useCurrentTime
     ? currentBusinessDateTimeInputValue(now)
     : String(value || '').trim();

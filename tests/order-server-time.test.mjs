@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const domain = readFileSync(new URL('../js/domain/order-business-date.js', import.meta.url), 'utf8');
+const service = readFileSync(new URL('../js/services/supabase.js', import.meta.url), 'utf8');
+const invoice = readFileSync(new URL('../js/components/invoice.js', import.meta.url), 'utf8');
+
+function clockHarness(localTime) {
+  let tick = 100;
+  const RealDate = Date;
+  class WrongDate extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [localTime])); }
+    static now() { return new RealDate(localTime).getTime(); }
+  }
+  const context = vm.createContext({ Date: WrongDate, Intl, performance: { now: () => tick } });
+  vm.runInContext(domain.replaceAll('export ', ''), context);
+  return { context, advance: ms => { tick += ms; } };
+}
+
+test('server clock ignores device dates years ahead/behind and follows Vietnam midnight', () => {
+  for (const local of ['2020-01-01T00:00:00Z', '2036-01-01T00:00:00Z']) {
+    const clock = clockHarness(local);
+    clock.context.setOrderServerTime('2026-12-16T16:59:50Z');
+    assert.equal(clock.context.currentBusinessDateTimeInputValue(), '2026-12-16T23:59');
+    clock.advance(20000);
+    assert.equal(clock.context.currentBusinessDateTimeInputValue(), '2026-12-17T00:00');
+    const automatic = clock.context.resolveOrderBusinessDateTimeForSave('2036-01-01T00:00', { useCurrentTime: true });
+    assert.equal(automatic.value, '2026-12-17T00:00:00+07:00');
+    const manual = clock.context.resolveOrderBusinessDateTimeForSave('2026-12-16T10:30', { useCurrentTime: false });
+    assert.equal(manual.value, '2026-12-16T10:30:00+07:00');
+    assert.equal(clock.context.resolveOrderBusinessDateTimeForSave('2026-12-18T10:30', {}).ok, false);
+  }
+});
+
+test('order command delegates automatic timestamps to the database and preserves explicit dates', () => {
+  const context = vm.createContext({});
+  vm.runInContext(service.slice(service.indexOf('function buildOrderCommand('), service.indexOf('async function recoverCommittedOrderAfterConfirmError')), context);
+  assert.equal(context.buildOrderCommand({ date: '2036-01-01T00:00:00Z', useServerTime: true }).date, null);
+  assert.equal(context.buildOrderCommand({ date: '2026-12-15T10:30:00+07:00', useServerTime: false }).date, '2026-12-15T10:30:00+07:00');
+});
+
+test('clock synchronization caches by session, refreshes on save and fails closed on errors', async () => {
+  const clock = clockHarness('2036-01-01T00:00:00Z');
+  let calls = 0; let scope = 'admin|project'; let fail = false;
+  Object.assign(clock.context, { isCloudActive: true,
+    getRetentionSessionScope: () => scope,
+    supabaseClient: { rpc: async name => {
+      assert.equal(name, 'rpc_order_server_time'); calls++;
+      return fail ? { error: { message: 'Network error' } } : { data: '2026-12-16T02:00:00Z' };
+    } } });
+  vm.runInContext(service.slice(service.indexOf("let orderClockScope ="), service.indexOf('// Counts only')).replace('export async function', 'async function'), clock.context);
+  assert.equal((await clock.context.dbSyncOrderServerTime()).toISOString(), '2026-12-16T02:00:00.000Z');
+  clock.advance(2000);
+  assert.equal((await clock.context.dbSyncOrderServerTime()).toISOString(), '2026-12-16T02:00:02.000Z');
+  assert.equal(calls, 1);
+  await clock.context.dbSyncOrderServerTime({ force: true });
+  assert.equal(calls, 2);
+  scope = 'accounting|other-project';
+  await clock.context.dbSyncOrderServerTime();
+  assert.equal(calls, 3);
+  fail = true;
+  await assert.rejects(clock.context.dbSyncOrderServerTime({ force: true }), /thời gian máy chủ/);
+  clock.context.isCloudActive = false;
+  await assert.rejects(clock.context.dbSyncOrderServerTime(), /kết nối Cloud/);
+});
+
+test('background clock sync updates automatic fields without replacing a manual edit', async () => {
+  const clock = clockHarness('2036-01-01T00:00:00Z');
+  let complete;
+  const input = { value: '', disabled: false, dataset: { autoRefreshOnSave: 'true' } };
+  Object.assign(clock.context, { document: { getElementById: () => input },
+    dbSyncOrderServerTime: () => new Promise(resolve => { complete = () => {
+      clock.context.setOrderServerTime('2026-12-16T02:00:00Z');
+      resolve(clock.context.getOrderServerTime());
+    }; }) });
+  vm.runInContext(invoice.slice(invoice.indexOf('async function refreshInvoiceServerClock('), invoice.indexOf('function createClientUuid(')), clock.context);
+  let pending = clock.context.refreshInvoiceServerClock();
+  complete(); await pending;
+  assert.equal(input.value, '2026-12-16T09:00');
+  pending = clock.context.refreshInvoiceServerClock();
+  input.value = '2026-12-15T10:30';
+  input.dataset.autoRefreshOnSave = 'false';
+  complete(); await pending;
+  assert.equal(input.value, '2026-12-15T10:30');
+  assert.equal(input.max, '2026-12-16T09:00');
+});
+
+test('draft save writes the server timestamp instead of an incorrect client date', async () => {
+  let persisted;
+  const context = vm.createContext({ isCloudActive: true, state: { currentUser: { role: 'admin' } },
+    findPrintOnlyOrderPriceList: () => null, tableDraftOrdersName: 'draft_orders', console,
+    dbSyncOrderServerTime: async () => new Date('2026-12-16T02:30:45.123Z'),
+    supabaseClient: { from: table => ({ upsert: async row => { assert.equal(table, 'draft_orders'); persisted = row; return {}; } }) } });
+  vm.runInContext(service.slice(service.indexOf('export async function dbSaveOrder('), service.indexOf('export async function dbDeleteOrder(')).replace('export async function', 'async function'), context);
+  assert.equal(await context.dbSaveOrder({ id: 'draft-time', date: '2036-01-01T00:00:00Z', status: 'draft', useServerTime: true }), true);
+  assert.equal(persisted.created_at, '2026-12-16T02:30:45.123Z');
+  await context.dbSaveOrder({ id: 'manual-time', date: '2026-12-15T10:30:00+07:00', status: 'draft', useServerTime: false });
+  assert.equal(persisted.created_at, '2026-12-15T10:30:00+07:00');
+});

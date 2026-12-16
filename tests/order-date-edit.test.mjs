@@ -135,5 +135,5 @@ test('migration 0062 restores the draft timestamp trigger with the supported pro
 test('supabase dbSaveOrder sends date for draft and settled orders', () => {
   assert.match(supabaseSource, /created_at:\s*order\.date\s*\|\|\s*order\.createdAt\s*\|\|\s*new Date\(\)\.toISOString\(\)/);
   assert.match(supabaseSource, /order_date:\s*order\.date\s*\|\|\s*order\.orderDate\s*\|\|\s*new Date\(\)\.toISOString\(\)/);
-  assert.match(supabaseSource, /date:\s*order\.date\s*\|\|\s*new Date\(\)\.toISOString\(\)/);
+  assert.match(supabaseSource, /date:\s*order\.useServerTime === true \? null : \(order\.date \|\| null\)/);
 });

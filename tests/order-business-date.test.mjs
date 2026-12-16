@@ -50,7 +50,7 @@ test('database accepts historical dates only from privileged roles and preserves
   assert.match(migration, /business_date\\\\2/);
   assert.match(migration, /last_order_at = GREATEST\(COALESCE\(last_order_at, business_date\), business_date\)/);
   assert.match(migration, /Order date cannot be in the future/);
-  assert.match(service, /date: order\.date \|\| new Date\(\)\.toISOString\(\)/);
+  assert.match(service, /date: order\.useServerTime === true \? null : \(order\.date \|\| null\)/);
   assert.match(service, /date: order\.order_date \|\| order\.created_at/);
 });
 

@@ -1,19 +1,19 @@
 import { state } from '../state.js';
 import { showToast, formatCurrency, formatNumber, formatPhoneNumber, safeCreateIcons, formatDateTime, getColorPercentFromCode, calculateColorMarkedUpPrice, isSameUser, getProvinceNameByCode, PROVINCES, makeSelectSearchable, docSoTienBangChu, getUserCompanyId, getRevenueAttributes, getBrandById, getBrandName, getCompanyName, getCustomerName, getUserById, getUserDisplayName, getPricelistName } from '../utils.js';
-import { dbSaveOrder, dbCreateQuickCustomer, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive } from '../services/supabase.js?v=20261214-purchase-catalog-v1';
-import { renderAll, switchTab } from '../main.js?v=20261214-purchase-catalog-v1';
-import { populatePricelistsDropdowns } from './pricelists.js?v=20261214-purchase-catalog-v1';
-import { generateUniqueCustomerCode } from './customers.js?v=20261214-purchase-catalog-v1';
-import { addCashbookTransaction } from './so_quy.js?v=20261214-purchase-catalog-v1';
-import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261214-purchase-catalog-v1';
+import { dbSaveOrder, dbCreateQuickCustomer, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261216-order-server-time-v1';
+import { renderAll, switchTab } from '../main.js?v=20261216-order-server-time-v1';
+import { populatePricelistsDropdowns } from './pricelists.js?v=20261216-order-server-time-v1';
+import { generateUniqueCustomerCode } from './customers.js?v=20261216-order-server-time-v1';
+import { addCashbookTransaction } from './so_quy.js?v=20261216-order-server-time-v1';
+import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261216-order-server-time-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
-import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261214-purchase-catalog-v1';
-import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261214-purchase-catalog-v1';
-import { chargeCustomerDebt, getOrderDebtSnapshot, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261214-purchase-catalog-v1';
+import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261216-order-server-time-v1';
+import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261216-order-server-time-v1';
+import { chargeCustomerDebt, getOrderDebtSnapshot, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261216-order-server-time-v1';
 import { getOrderDisplayCode } from '../domain/order-display.js';
-import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave } from '../domain/order-business-date.js?v=20261214-purchase-catalog-v1';
+import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime } from '../domain/order-business-date.js?v=20261216-order-server-time-v1';
 import { reorderOrderItems } from '../domain/order-edit.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261214-purchase-catalog-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261216-order-server-time-v1';
 
 let currentOrderToPrint = null;
 let lastFinalizedOrder = null;
@@ -131,6 +131,20 @@ export function syncInvoiceBusinessDateControl(value = null, isReadOnly = false,
   input.max = value && value > currentMax ? value : currentMax;
   input.value = value || input.value || currentMax;
   input.dataset.autoRefreshOnSave = String(Boolean(autoRefreshOnSave && !isReadOnly));
+  if (isCloudActive && !isReadOnly) {
+    if (autoRefreshOnSave && !getOrderServerTime()) input.value = '';
+    void refreshInvoiceServerClock().catch(() => {});
+  }
+}
+
+async function refreshInvoiceServerClock(force = false) {
+  const input = document.getElementById('invoice-business-date');
+  const now = await dbSyncOrderServerTime({ force });
+  if (input && !input.disabled) {
+    input.max = currentBusinessDateTimeInputValue(now);
+    if (input.dataset.autoRefreshOnSave === 'true') input.value = input.max;
+  }
+  return now;
 }
 
 function createClientUuid() {
@@ -764,6 +778,7 @@ export function applyActivePriceListToInvoice() {
 }
 
 export function renderInvoiceTable() {
+  if (isCloudActive) void refreshInvoiceServerClock().catch(() => {});
   const tableBody = document.getElementById('invoice-items-body');
   if (!tableBody) return;
   
@@ -1368,7 +1383,8 @@ export function compileActiveOrder(customerOverride = null) {
   // Keep both the request key and the temporary id stable across retries.
   // Final display numbers are still generated by the database.
   const orderId = editOrderId || pendingOrderIdentity.orderId;
-  let orderDate = new Date().toISOString();
+  let orderDate = (getOrderServerTime() || new Date()).toISOString();
+  let useServerTime = !editOrderId && !originalOrderDate;
   if (originalOrderDate && !Number.isNaN(new Date(originalOrderDate).getTime())
       && !canAdjustOrderBusinessDate(state.currentUser)) {
     orderDate = originalOrderDate;
@@ -1379,6 +1395,7 @@ export function compileActiveOrder(customerOverride = null) {
     const useCurrentTime = businessDateInput?.dataset.autoRefreshOnSave === 'true'
       && !editOrderId
       && !originalOrderDate;
+    useServerTime = useCurrentTime;
     const parsedOrderDate = resolveOrderBusinessDateTimeForSave(
       businessDateInput?.value,
       { useCurrentTime }
@@ -1461,6 +1478,7 @@ export function compileActiveOrder(customerOverride = null) {
     notes: document.getElementById('invoice-notes').value.trim(),
     items: itemsToSave,
     date: orderDate,
+    useServerTime,
     totalMarket,
     totalDiscount,
     subtotal,
@@ -1530,6 +1548,7 @@ export async function saveActiveOrder(status = 'settled') {
   let persistedOrderAfterCommit = null;
 
   try {
+    if (isCloudActive) await refreshInvoiceServerClock(true);
     let manualPricingApproved = false;
     if (isManualInvoicePriceMode() && canApproveManualInvoicePricing()) {
       const actionLabel = status === 'draft' ? 'lưu đơn nháp' : 'chốt đơn';
@@ -2750,6 +2769,9 @@ export function setupInvoiceCreator() {
   const businessDateInput = document.getElementById('invoice-business-date');
   businessDateInput?.addEventListener('input', () => {
     businessDateInput.dataset.autoRefreshOnSave = 'false';
+  });
+  window.addEventListener('focus', () => {
+    if (isCloudActive) void refreshInvoiceServerClock().catch(() => {});
   });
 
   const quickProvinceSelect = document.getElementById('quick-cust-province');
