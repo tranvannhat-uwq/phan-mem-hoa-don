@@ -1,8 +1,8 @@
 import { state } from '../state.js';
-import { createListPagination } from './list-pagination.js?v=20261216-order-server-time-v2';
+import { createListPagination } from './list-pagination.js?v=20261217-customer-notices-v1';
 import { showToast, safeCreateIcons, getBrandById } from '../utils.js';
-import { dbSaveBrand, dbDeleteBrand, dbRenameBrandProducts, cacheCustomersLocally } from '../services/supabase.js?v=20261216-order-server-time-v2';
-import { renderAll } from '../main.js?v=20261216-order-server-time-v2';
+import { dbSaveBrand, dbDeleteBrand, dbRenameBrandProducts, cacheCustomersLocally } from '../services/supabase.js?v=20261217-customer-notices-v1';
+import { renderAll } from '../main.js?v=20261217-customer-notices-v1';
 
 const brandsPager = createListPagination('brands-pagination');
 

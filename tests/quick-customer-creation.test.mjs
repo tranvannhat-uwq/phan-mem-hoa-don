@@ -32,21 +32,16 @@ test('invoice quick customer uses its scoped RPC instead of direct table upsert'
   assert.match(invoice, /state\.customers\.push\(savedCustomer\)/);
 });
 
-test('duplicate quick-customer phone reuses the existing customer without blocking the order', () => {
+test('a phone conflict requires a scoped lookup and approval before selecting a customer', () => {
   const invoice = read('js/components/invoice.js');
-  const saveStart = invoice.indexOf('export async function saveActiveOrder');
-  const saveEnd = invoice.indexOf('export function resetInvoiceCustomer', saveStart);
-  const save = invoice.slice(saveStart, saveEnd);
-
-  assert.match(save, /const duplicateCustomer = cleanPhone[\s\S]*?state\.customers\.find/);
-  assert.match(save, /const cleanPhone = normalizeCustomerPhone\(qPhone\)/);
-  assert.match(save, /const cPhone = normalizeCustomerPhone\(c\.phone\)/);
-  assert.match(save, /resolvedQuickCustomer = duplicateCustomer;/);
-  assert.match(save, /reusedExistingQuickCustomer = true;/);
-  assert.match(save, /Đơn hàng sẽ được lưu cho khách hàng này\./);
+  const save = invoice.slice(invoice.indexOf('export async function saveActiveOrder'), invoice.indexOf('export function resetInvoiceCustomer'));
+  assert.match(save, /await checkQuickCustomerPhone\(qPhone, issue\)/);
+  assert.doesNotMatch(save, /duplicateCustomer|resolvedQuickCustomer = state\.customers/);
   assert.match(save, /compileActiveOrder\(resolvedQuickCustomer\)/);
-  assert.match(save, /canPersistCurrentInvoicePricing\(reusedExistingQuickCustomer \? resolvedQuickCustomer : null\)/);
-  assert.doesNotMatch(save, /Số điện thoại này đã được đăng ký cho khách hàng khác![\s\S]{0,100}return null/);
+  assert.match(save, /canPersistCurrentInvoicePricing\(\)/);
+  assert.match(invoice, /await dbFindCustomersByPhone\(phone\)/);
+  assert.match(invoice, /await dbFetchInvoiceCustomerDetail\(match.id\)/);
+  assert.match(invoice, /await applyInvoiceCustomer\(detail, scope, invoiceCustomerSearchSequence\)/);
 });
 
 test('existing customer override supplies authoritative order identity snapshots', () => {

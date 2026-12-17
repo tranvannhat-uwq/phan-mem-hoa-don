@@ -1,23 +1,25 @@
+import { customerSaveIssue, showCustomerNotice } from './customer-notice.js?v=20261217-customer-notices-v1';
 import { state } from '../state.js';
 import { showToast, formatCurrency, formatNumber, formatPhoneNumber, safeCreateIcons, getColorPercentFromCode, calculateColorMarkedUpPrice, isSameUser, getProvinceNameByCode, PROVINCES, makeSelectSearchable, docSoTienBangChu, getUserCompanyId, getRevenueAttributes, getBrandById, getBrandName, getCompanyName, getCustomerName, getUserById, getUserDisplayName, getPricelistName } from '../utils.js';
-import { dbSaveOrder, dbCreateQuickCustomer, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261216-order-server-time-v2';
-import { renderAll, switchTab } from '../main.js?v=20261216-order-server-time-v2';
-import { populatePricelistsDropdowns } from './pricelists.js?v=20261216-order-server-time-v2';
-import { generateUniqueCustomerCode } from './customers.js?v=20261216-order-server-time-v2';
-import { addCashbookTransaction } from './so_quy.js?v=20261216-order-server-time-v2';
-import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261216-order-server-time-v2';
+import { dbSaveOrder, dbCreateQuickCustomer, dbFindCustomersByPhone, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261217-customer-notices-v1';
+import { renderAll, switchTab } from '../main.js?v=20261217-customer-notices-v1';
+import { populatePricelistsDropdowns } from './pricelists.js?v=20261217-customer-notices-v1';
+import { generateUniqueCustomerCode } from './customers.js?v=20261217-customer-notices-v1';
+import { addCashbookTransaction } from './so_quy.js?v=20261217-customer-notices-v1';
+import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261217-customer-notices-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
-import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261216-order-server-time-v2';
-import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261216-order-server-time-v2';
-import { chargeCustomerDebt, getOrderDebtSnapshot, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261216-order-server-time-v2';
+import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261217-customer-notices-v1';
+import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261217-customer-notices-v1';
+import { chargeCustomerDebt, getOrderDebtSnapshot, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261217-customer-notices-v1';
 import { getOrderDisplayCode } from '../domain/order-display.js';
-import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime, formatOrderBusinessDateTime } from '../domain/order-business-date.js?v=20261216-order-server-time-v2';
+import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime, formatOrderBusinessDateTime } from '../domain/order-business-date.js?v=20261217-customer-notices-v1';
 import { reorderOrderItems } from '../domain/order-edit.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261216-order-server-time-v2';
+import { isActiveUser } from '../domain/user-status.js?v=20261217-customer-notices-v1';
 
 let currentOrderToPrint = null;
 let lastFinalizedOrder = null;
 let isSavingOrder = false;
+let quickCustomerSession = 0;
 let selectedProductFamilyKey = '';
 let selectedProductFamilyScope = '';
 let invoiceProductSearchSequence = 0;
@@ -87,6 +89,7 @@ function resetInvoiceCustomerSearch() {
 }
 
 export function resetInvoiceLookupSession() {
+  quickCustomerSession++;
   resetInvoiceProductSearch();
   resetInvoiceCustomerSearch();
   invoiceProductSearchPromise = null;
@@ -372,7 +375,7 @@ function isUsingCustomerDefaultPriceList(customer) {
   return applicable.priceList?.id === selectedId;
 }
 
-function canPersistCurrentInvoicePricing(customerOverride = null) {
+function canPersistCurrentInvoicePricing() {
   // Admin and Accounting may deliberately use the manual-price workflow for
   // an existing customer. Sale keeps the existing customer price-list rules.
   if (isManualInvoicePriceMode() && canApproveManualInvoicePricing()) return true;
@@ -391,10 +394,8 @@ function canPersistCurrentInvoicePricing(customerOverride = null) {
       && canUserViewPriceList(state.currentUser, selected)
     );
   }
-  const activeCustomerId = customerOverride?.id || state.activeCustomerId;
-  if (!activeCustomerId || (state.isQuickCustomerMode && !customerOverride)) return true;
-  const customer = customerOverride
-    || state.customers.find(item => item.id === activeCustomerId);
+  if (!state.activeCustomerId || state.isQuickCustomerMode) return true;
+  const customer = state.customers.find(item => item.id === state.activeCustomerId);
   return isUsingCustomerDefaultPriceList(customer);
 }
 
@@ -1315,7 +1316,7 @@ export function compileActiveOrder(customerOverride = null) {
   } else if (state.isQuickCustomerMode) {
     const qName = document.getElementById('quick-cust-name').value.trim();
     if (!qName) {
-      showToast('Vui lòng nhập tên khách hàng mới!', 'danger');
+      void showQuickCustomerIssue({ message: 'Vui lòng nhập tên khách hàng mới.', field: 'name' });
       return null;
     }
     customerName = qName;
@@ -1531,7 +1532,7 @@ export async function saveActiveOrder(status = 'settled') {
     showToast('Bảng giá này chỉ dùng để in và chưa được Kế toán cho phép lưu. Không thể lưu nháp, chốt đơn hoặc phát sinh công nợ.', 'warning');
     return null;
   }
-  if (isSavingOrder) {
+  if (isSavingOrder || (state.isQuickCustomerMode && document.getElementById('btn-quick-customer-confirm')?.disabled)) {
     console.warn("Lưu đơn hàng đang được thực hiện...");
     return null;
   }
@@ -1582,92 +1583,82 @@ export async function saveActiveOrder(status = 'settled') {
     }
 
     let resolvedQuickCustomer = null;
-    let reusedExistingQuickCustomer = false;
     
     // Xử lý tạo nhanh khách hàng mới nếu ở chế độ thêm nhanh
     if (state.isQuickCustomerMode) {
       const qName = document.getElementById('quick-cust-name').value.trim();
       const qPhone = document.getElementById('quick-cust-phone').value.trim();
-      const cleanPhone = normalizeCustomerPhone(qPhone);
-      const duplicateCustomer = cleanPhone
-        ? state.customers.find(c => {
-          const cPhone = normalizeCustomerPhone(c.phone);
-          return cPhone === cleanPhone;
-        })
-        : null;
-
-      if (duplicateCustomer) {
-        // Reuse the existing profile without overwriting it. The order still
-        // goes through the normal existing-customer pricing and permission checks.
-        resolvedQuickCustomer = duplicateCustomer;
-        reusedExistingQuickCustomer = true;
-        state.activeCustomerId = duplicateCustomer.id;
-        showToast(
-          `Số điện thoại đã thuộc khách hàng ${duplicateCustomer.name} (${duplicateCustomer.code || duplicateCustomer.id}). Đơn hàng sẽ được lưu cho khách hàng này.`,
-          'warning'
-        );
-      } else {
-        if (!qName) {
-          showToast('Vui lòng nhập tên khách hàng mới!', 'danger');
-          return null;
-        }
-        const qProvinceSelect = document.getElementById('quick-cust-province');
-        const qProvince = qProvinceSelect ? qProvinceSelect.value : '';
-        if (!qProvince) {
-          showToast('Vui lòng chọn Tỉnh/Thành phố cho khách hàng mới!', 'danger');
-          return null;
-        }
-
-        const qCode = generateUniqueCustomerCode(qProvince);
-        const qAddress = document.getElementById('quick-cust-address').value.trim();
-        const qAssignedBrand = document.getElementById('quick-cust-assigned-brand').value;
-        if (!qAssignedBrand) {
-          showToast('Vui lòng chọn nhãn đại lý độc quyền!', 'warning');
-          return null;
-        }
-
-        const qManagerSelect = document.getElementById('quick-cust-manager');
-        const qManager = qManagerSelect ? qManagerSelect.value : '';
-        if (!qManager) {
-          showToast('Vui lòng chọn nhân viên quản lý cho khách hàng mới!', 'danger');
-          return null;
-        }
-
-        const plSelect = document.getElementById('invoice-pricelist-select');
-        const qPricelistId = plSelect && plSelect.value ? plSelect.value : 'custom';
-        const newCustomer = {
-          id: `cust-${Date.now()}`,
-          code: qCode,
-          name: qName,
-          phone: qPhone,
-          address: qAddress,
-          assignedBrand: qAssignedBrand,
-          brandDiscounts: { province: qProvince },
-          debt: 0,
-          totalTransaction: 0,
-          notes: 'Thêm nhanh từ màn hình lên đơn',
-          pricelistId: qPricelistId,
-          managedBy: qManager
-        };
-
-        const custSaved = await dbCreateQuickCustomer(newCustomer);
-        if (!custSaved) return null;
-        // Keep the local state aligned with the authoritative manager chosen by
-        // the RPC (Sale users are always forced to own their quick customers).
-        const savedCustomer = custSaved === true
-          ? newCustomer
-          : { ...newCustomer, ...custSaved };
-        resolvedQuickCustomer = savedCustomer;
-        state.activeCustomerId = savedCustomer.id;
-        state.customers.push(savedCustomer);
-        cacheCustomersLocally();
+      if (!qName) {
+        void showQuickCustomerIssue({ message: 'Vui lòng nhập tên khách hàng mới.', field: 'name' });
+        return null;
       }
+      const qProvinceSelect = document.getElementById('quick-cust-province');
+      const qProvince = qProvinceSelect ? qProvinceSelect.value : '';
+      if (!qProvince) {
+        void showQuickCustomerIssue({ message: 'Vui lòng chọn Tỉnh/Thành phố cho khách hàng mới.', field: 'province' });
+        return null;
+      }
+
+      const qCode = generateUniqueCustomerCode(qProvince);
+      const qAddress = document.getElementById('quick-cust-address').value.trim();
+      const qAssignedBrand = document.getElementById('quick-cust-assigned-brand').value;
+      if (!qAssignedBrand) {
+        void showQuickCustomerIssue({ message: 'Vui lòng chọn nhãn đại lý độc quyền.', field: 'assigned-brand' });
+        return null;
+      }
+
+      const qManagerSelect = document.getElementById('quick-cust-manager');
+      const qManager = qManagerSelect ? qManagerSelect.value : '';
+      if (!qManager) {
+        void showQuickCustomerIssue({ message: 'Vui lòng chọn nhân viên quản lý cho khách hàng mới.', field: 'manager' });
+        return null;
+      }
+
+      const plSelect = document.getElementById('invoice-pricelist-select');
+      const qPricelistId = plSelect && plSelect.value ? plSelect.value : 'custom';
+      const newCustomer = {
+        id: `cust-${Date.now()}`,
+        code: qCode,
+        name: qName,
+        phone: qPhone,
+        address: qAddress,
+        assignedBrand: qAssignedBrand,
+        brandDiscounts: { province: qProvince },
+        debt: 0,
+        totalTransaction: 0,
+        notes: 'Thêm nhanh từ màn hình lên đơn',
+        pricelistId: qPricelistId,
+        managedBy: qManager
+      };
+
+      const session = quickCustomerSession;
+      const scope = invoiceSearchScope();
+      let custSaved;
+      try {
+        custSaved = await dbCreateQuickCustomer(newCustomer);
+      } catch (error) {
+        if (!quickPhoneRequestIsCurrent(session, scope, qPhone)) return null;
+        const issue = customerSaveIssue(error);
+        if (issue.field === 'phone') await checkQuickCustomerPhone(qPhone, issue);
+        else showQuickCustomerIssue(issue);
+        return null;
+      }
+      if (!custSaved || !quickPhoneRequestIsCurrent(session, scope, qPhone)) return null;
+      const savedCustomer = custSaved === true
+        ? newCustomer
+        : { ...newCustomer, ...custSaved };
+      resolvedQuickCustomer = savedCustomer;
+      state.activeCustomerId = savedCustomer.id;
+      const existing = state.customers.find(c => c.id === savedCustomer.id);
+      if (existing) Object.assign(existing, savedCustomer);
+      else state.customers.push(savedCustomer);
+      cacheCustomersLocally();
     }
 
     const order = compileActiveOrder(resolvedQuickCustomer);
     if (!order) return null;
 
-    if (!canPersistCurrentInvoicePricing(reusedExistingQuickCustomer ? resolvedQuickCustomer : null)) {
+    if (!canPersistCurrentInvoicePricing()) {
       showToast('Chỉ Bảng giá chung được phép ghi đè bảng giá mặc định của khách hàng.', 'warning');
       return null;
     }
@@ -1926,6 +1917,7 @@ function openQuickCustomerDialog() {
   quickFields.style.display = 'flex';
   document.body.classList.add('quick-customer-modal-open');
   setTimeout(() => {
+    if (quickFields.style.display !== 'flex' || document.getElementById('customer-notice')?.open) return;
     const preferredField = document.getElementById('quick-cust-name');
     if (preferredField) preferredField.focus();
   }, 0);
@@ -1937,7 +1929,103 @@ function closeQuickCustomerDialog() {
   document.body.classList.remove('quick-customer-modal-open');
 }
 
-function confirmQuickCustomerForInvoice() {
+function showQuickCustomerIssue(issue) {
+  if (issue.field === 'pricelist') {
+    closeQuickCustomerDialog();
+    return showCustomerNotice({ ...issue, focus: document.getElementById('invoice-pricelist-select') });
+  }
+  openQuickCustomerDialog();
+  const control = document.getElementById('quick-cust-' + (issue.field || 'name'));
+  const focus = control?.closest('.searchable-select-wrapper')?.querySelector('.searchable-select-trigger') || control;
+  return showCustomerNotice({ ...issue, focus });
+}
+
+function showQuickPhoneError(message, title = 'Kiểm tra số điện thoại') {
+  const error = document.getElementById('quick-cust-phone-error');
+  if (error) error.textContent = message;
+  if (message) return showQuickCustomerIssue({ title, message, field: 'phone' });
+}
+
+function quickPhoneRequestIsCurrent(session, scope, phone) {
+  return state.isQuickCustomerMode && session === quickCustomerSession
+    && scope === invoiceSearchScope() && document.getElementById('quick-cust-phone').value.trim() === phone;
+}
+
+// The create RPC is authoritative. A failed optional lookup must never
+// hide a conflict returned by the server or select a customer on its own.
+async function checkQuickCustomerPhone(phone, conflict = null) {
+  const session = quickCustomerSession;
+  const scope = invoiceSearchScope();
+  const current = () => quickPhoneRequestIsCurrent(session, scope, phone);
+  if (!normalizeCustomerPhone(phone)) {
+    if (!phone && !conflict) return true;
+    showQuickPhoneError('Vui lòng kiểm tra lại số điện thoại.');
+    return false;
+  }
+  let matches;
+  try {
+    matches = await dbFindCustomersByPhone(phone);
+  } catch {
+    if (!current()) return false;
+    if (!conflict && isCloudActive) return true;
+    await showQuickPhoneError(conflict?.message || 'Chưa kiểm tra được số điện thoại. Hãy thử lại khi có mạng.', conflict?.title);
+    return false;
+  }
+  if (!current()) return false;
+  if (!matches.length) {
+    if (!conflict) return true;
+    await showQuickPhoneError(conflict.message, conflict.title);
+    return false;
+  }
+  if (matches.length > 1) {
+    showQuickPhoneError('Nhiều hồ sơ có cùng số điện thoại. Hãy chọn khách theo mã trong ô tìm kiếm.');
+    return false;
+  }
+  const match = matches[0];
+  if (match.status && match.status !== 'active') {
+    showQuickPhoneError('Số này thuộc khách hàng đã ngừng hoạt động. Hãy liên hệ quản trị viên để kiểm tra.');
+    return false;
+  }
+  const accepted = await showQuickCustomerIssue({
+    title: 'Số điện thoại đã được sử dụng',
+    message: 'Số này thuộc khách hàng ' + match.name + ' (' + match.code
+      + '). Bạn có muốn dùng hồ sơ và bảng giá của khách hàng này cho đơn hiện tại không?',
+    field: 'phone',
+    confirmLabel: 'Dùng khách hàng này'
+  });
+  if (!accepted || !current()) return false;
+  let detail;
+  try {
+    detail = isCloudActive ? await dbFetchInvoiceCustomerDetail(match.id) : match;
+  } catch {
+    if (current()) {
+      await showQuickPhoneError('Hãy kiểm tra kết nối mạng hoặc tìm lại khách hàng theo mã.', 'Chưa tải được hồ sơ khách hàng');
+    }
+    return false;
+  }
+  if (!current()) return false;
+  if (!detail || detail.id !== match.id || detail.name !== match.name || detail.code !== match.code
+      || detail.deletedAt || (detail.status && detail.status !== 'active')
+      || normalizeCustomerPhone(detail.phone) !== normalizeCustomerPhone(phone)) {
+    showQuickPhoneError('Hồ sơ đã thay đổi hoặc bạn không còn quyền xem. Hãy kiểm tra lại số điện thoại.');
+    return false;
+  }
+  exitQuickCustomerMode();
+  try {
+    await applyInvoiceCustomer(detail, scope, invoiceCustomerSearchSequence);
+  } catch {
+    if (scope === invoiceSearchScope()) {
+      void showCustomerNotice({ title: 'Chưa chọn được khách hàng', message: 'Hãy tìm lại khách hàng theo mã và kiểm tra bảng giá.' });
+    }
+    return false;
+  }
+  if (conflict && state.activeCustomerId === detail.id) {
+    showToast('Đã chọn khách hàng có sẵn. Kiểm tra lại giá rồi bấm lưu đơn.', 'warning');
+  }
+  return false;
+}
+
+async function confirmQuickCustomerForInvoice() {
   const requiredFields = [
     { id: 'quick-cust-name', message: 'Vui lòng nhập tên khách hàng mới!' },
     { id: 'quick-cust-province', message: 'Vui lòng chọn Tỉnh/Thành phố!' },
@@ -1947,12 +2035,19 @@ function confirmQuickCustomerForInvoice() {
   for (const field of requiredFields) {
     const control = document.getElementById(field.id);
     if (!control || !String(control.value || '').trim()) {
-      showToast(field.message, 'danger');
-      control?.focus();
+      void showQuickCustomerIssue({ title: 'Thiếu thông tin khách hàng', message: field.message, field: field.id.slice('quick-cust-'.length) });
       return;
     }
   }
 
+  const button = document.getElementById('btn-quick-customer-confirm');
+  if (button.disabled || !state.isQuickCustomerMode) return;
+  button.disabled = true;
+  try {
+    if (!await checkQuickCustomerPhone(document.getElementById('quick-cust-phone').value.trim())) return;
+  } finally {
+    button.disabled = false;
+  }
   const quickName = document.getElementById('quick-cust-name').value.trim();
   const searchGroup = document.getElementById('invoice-customer-search-group');
   const searchInput = document.getElementById('invoice-customer-search');
@@ -1967,7 +2062,7 @@ function confirmQuickCustomerForInvoice() {
   if (clearBtn) clearBtn.style.display = 'inline-flex';
 
   closeQuickCustomerDialog();
-  showToast(`Đã thêm thông tin khách hàng ${quickName} vào đơn.`, 'success');
+  showToast('Đã thêm thông tin khách hàng vào đơn.', 'success');
 }
 
 export function enableQuickCustomerMode() {
@@ -1976,6 +2071,8 @@ export function enableQuickCustomerMode() {
     return;
   }
 
+  quickCustomerSession++;
+  resetInvoiceCustomerSearch();
   state.isQuickCustomerMode = true;
   
   // Hide search and show quick add fields
@@ -2026,6 +2123,14 @@ export function enableQuickCustomerMode() {
 }
 
 export function disableQuickCustomerMode() {
+  exitQuickCustomerMode();
+  resetInvoiceCustomer();
+}
+
+function exitQuickCustomerMode() {
+  quickCustomerSession++;
+  resetInvoiceCustomerSearch();
+  showQuickPhoneError('');
   state.isQuickCustomerMode = false;
   
   // Show search and hide quick add fields
@@ -2066,8 +2171,6 @@ export function disableQuickCustomerMode() {
   if (placeholder && plGroup) {
     placeholder.appendChild(plGroup);
   }
-  
-  resetInvoiceCustomer();
 }
 
 export function handleQuickCustomerBrandChange(newBrand) {
@@ -2963,6 +3066,7 @@ export function setupInvoiceCreator() {
     quickCancelFooterBtn.addEventListener('click', disableQuickCustomerMode);
   }
 
+  document.getElementById('quick-cust-phone')?.addEventListener('input', () => showQuickPhoneError(''));
   const quickConfirmBtn = document.getElementById('btn-quick-customer-confirm');
   if (quickConfirmBtn) {
     quickConfirmBtn.addEventListener('click', confirmQuickCustomerForInvoice);
@@ -2973,7 +3077,7 @@ export function setupInvoiceCreator() {
     if (event.target === quickCustomerDialog) disableQuickCustomerMode();
   });
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && quickCustomerDialog?.style.display === 'flex') {
+    if (event.key === 'Escape' && !document.getElementById('customer-notice')?.open && quickCustomerDialog?.style.display === 'flex') {
       disableQuickCustomerMode();
     }
   });
@@ -3120,7 +3224,7 @@ async function selectInvoiceCustomer(customer) {
       const current = await dbFetchInvoiceCustomerDetail(customer.id);
       if (scope !== invoiceSearchScope() || sequence !== invoiceCustomerSearchSequence) return;
       if (!current) {
-        showToast('Không còn quyền chọn khách hàng này. Hãy tìm lại.', 'warning');
+        void showCustomerNotice({ title: 'Không thể chọn khách hàng', message: 'Hãy tìm lại khách hàng hoặc nhờ quản trị viên kiểm tra người phụ trách.' });
         return;
       }
       customer = current;
@@ -3129,7 +3233,7 @@ async function selectInvoiceCustomer(customer) {
       const locallyKnown = (state.customers || []).find(item => item.id === customer.id);
       if (!locallyKnown || (state.currentUser?.role === 'sale'
           && !isSameUser(locallyKnown.managedBy, state.currentUser.username))) {
-        showToast('Không xác minh được quyền chọn khách hàng. Hãy thử lại khi có mạng.', 'warning');
+        void showCustomerNotice({ title: 'Chưa xác minh được quyền chọn khách hàng', message: 'Hãy kiểm tra kết nối mạng rồi thử lại.' });
         return;
       }
       customer = locallyKnown;
@@ -3138,6 +3242,10 @@ async function selectInvoiceCustomer(customer) {
       && !isSameUser(customer.managedBy, state.currentUser.username)) {
     return;
   }
+  return applyInvoiceCustomer(customer, scope, sequence);
+}
+
+async function applyInvoiceCustomer(customer, scope, sequence) {
   const existingIndex = (state.customers || []).findIndex(item => item.id === customer.id);
   customer = existingIndex >= 0 ? { ...state.customers[existingIndex], ...customer } : customer;
   if (existingIndex >= 0) state.customers[existingIndex] = customer;
@@ -3170,8 +3278,9 @@ async function selectInvoiceCustomer(customer) {
       // is authorized and loaded.
       applicablePricing = { priceList: null, selectionSource: 'missing_customer_default' };
     }
-    if (!applicablePricing.priceList && state.currentUser?.role === 'sale') {
-      showToast('Máy chủ chưa trả được bảng giá đã gắn cho đại lý này. Admin cần áp dụng bản cập nhật 0041.', 'danger');
+    if (!applicablePricing.priceList && state.currentUser?.role === 'sale'
+        && scope === invoiceSearchScope() && sequence === invoiceCustomerSearchSequence && state.activeCustomerId === customer.id) {
+      void showCustomerNotice({ title: 'Chưa tải được bảng giá của khách hàng', message: 'Hãy thử chọn lại khách hàng hoặc nhờ kế toán kiểm tra bảng giá đã gán.' });
     }
   }
   if (scope !== invoiceSearchScope() || sequence !== invoiceCustomerSearchSequence
@@ -3240,7 +3349,7 @@ async function selectInvoiceCustomer(customer) {
   
   applyActivePriceListToInvoice();
   if (applicablePricing.priceList) {
-    showToast(`Đã chọn khách hàng "${customer.name}". Tự động áp chiết khấu theo bảng giá.`);
+    showToast('Đã chọn khách hàng và áp dụng bảng giá.');
   }
 }
 

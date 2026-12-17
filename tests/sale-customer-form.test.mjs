@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { customerSaveIssue } from '../js/components/customer-notice.js';
 
 const source = readFileSync(new URL('../js/components/customers.js', import.meta.url), 'utf8');
 const editor = source.slice(source.indexOf('export function openCustomerModal('), source.indexOf('export async function deleteCustomer('))
@@ -14,8 +15,9 @@ const fields = ['cust-code', 'cust-name', 'cust-phone', 'cust-address', 'cust-no
 function harness({ role = 'sale', deferred = false, storageLimit = Infinity, storageEntries = [] } = {}) {
   const nodes = new Map();
   const storage = new Map(storageEntries);
-  const calls = { quick: [], direct: [], refresh: [], detail: [], render: 0, toasts: [], cacheKeys: [] };
+  const calls = { quick: [], direct: [], refresh: [], detail: [], render: 0, toasts: [], notices: [], cacheKeys: [] };
   const pending = [];
+  const rejected = [];
   function node(id) {
     if (!nodes.has(id)) {
       const classes = new Set();
@@ -46,19 +48,20 @@ function harness({ role = 'sale', deferred = false, storageLimit = Infinity, sto
     }, makeSelectSearchable() {}, safeCreateIcons() {},
     generateUniqueCustomerCode: province => `KH-${province || 'DL'}-1000`,
     isSameUser: (a, b) => a === b,
+    customerSaveIssue, showCustomerNotice: issue => calls.notices.push(issue),
     showToast: (...args) => calls.toasts.push(args),
     openCustomerDetailModal: index => calls.detail.push(index),
     renderAll: () => { calls.render++; },
     dbCreateQuickCustomer: data => {
       calls.quick.push(data);
-      return deferred ? new Promise(resolve => pending.push(resolve))
+      return deferred ? new Promise((resolve, reject) => { pending.push(resolve); rejected.push(reject); })
         : Promise.resolve({ ...data, managedBy: 'authoritative-owner', debt: 0 });
     },
     dbSaveCustomer: async data => { calls.direct.push(data); return true; },
     dbFetchCustomerById: async id => { calls.refresh.push(id); return false; } });
   vm.runInContext(`let customerFormSession=0; let customerSaveInFlight=false; ${cache}\n${editor}`, context);
   const run = code => vm.runInContext(code, context);
-  return { state, node, calls, pending, run, storage,
+  return { state, node, calls, pending, rejected, run, storage,
     fill() {
       node('cust-name').value = 'Đại lý mới'; node('cust-phone').value = '0901234567';
       node('cust-province').value = 'HN'; node('cust-address').value = 'Địa chỉ kiểm thử';
@@ -94,7 +97,7 @@ test('missing visible required fields block save and Sale cannot edit existing c
   h.run('openCustomerModal()');
   await h.run('saveCustomer()');
   assert.equal(h.calls.quick.length, 0);
-  assert.match(h.calls.toasts.at(-1)[0], /tên khách hàng/);
+  assert.match(h.calls.notices.at(-1).message, /tên khách hàng/);
   h.state.customers.push({ id: 'existing' });
   h.run('openCustomerModal(0)');
   assert.deepEqual(h.calls.detail, [0]);
@@ -129,7 +132,7 @@ test('Admin/Accounting retains the profile save path and required price-list val
     h.node('cust-pricelist').value = '';
     await h.run('saveCustomer()');
     assert.equal(h.calls.direct.length, 0);
-    assert.match(h.calls.toasts.at(-1)[0], /bảng giá/);
+    assert.match(h.calls.notices.at(-1).message, /bảng giá/);
     h.node('cust-pricelist').value = 'custom';
     await h.run('saveCustomer()');
     assert.equal(h.calls.direct.length, 1);
@@ -198,4 +201,22 @@ test('a late completion does not import customer data after logout or close a ne
   h.pending[1]({ ...h.calls.quick[1] }); await second;
   assert.equal(h.state.customers.length, 1);
   assert.equal(h.calls.refresh.length, 1);
+});
+
+test('a hidden phone conflict keeps the form intact and displays a Vietnamese notice without exposing another customer', async () => {
+  const h = harness({ deferred: true });
+  h.run('openCustomerModal()'); h.fill();
+  const save = h.run('saveCustomer()');
+  h.rejected[0]({ code: '23505', message: 'Phone number already belongs to another customer', details: 'Private name' });
+  await save;
+  assert.equal(h.calls.notices.length, 1);
+  assert.equal(h.calls.notices[0].title, 'Số điện thoại đã được sử dụng');
+  assert.equal(h.calls.notices[0].focus, h.node('cust-phone'));
+  assert.match(h.calls.notices[0].message, /quản trị viên/);
+  assert.doesNotMatch(h.calls.notices[0].message, /Private|another customer/);
+  assert.equal(h.node('cust-phone').value, '0901234567');
+  assert.equal(h.node('customer-modal').classList.contains('active'), true);
+  assert.equal(h.node('btn-save-customer-submit').disabled, false);
+  assert.equal(h.state.customers.length, 0);
+  assert.equal(h.calls.toasts.length, 0);
 });

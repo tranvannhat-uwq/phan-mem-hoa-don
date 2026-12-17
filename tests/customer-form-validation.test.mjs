@@ -12,7 +12,8 @@ test('customer form reports hidden searchable-select validation instead of silen
   assert.match(customers, /function validateCustomerForm\(\)/);
   assert.match(customers, /\['cust-province', 'Vui lòng chọn Tỉnh\/Thành phố\.'\]/);
   assert.match(customers, /querySelector\('\.searchable-select-trigger'\)/);
-  assert.match(customers, /showToast\(message, 'warning'\)/);
+  assert.match(customers, /showCustomerNotice\(\{ title: 'Thiếu thông tin khách hàng', message, focus: visibleControl/);
+  assert.match(html, /<dialog id="customer-notice" role="alertdialog"/);
   assert.match(css, /\.searchable-select-trigger\.customer-field-invalid/);
 });
 

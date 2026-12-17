@@ -1,5 +1,5 @@
 import { state } from '../state.js';
-import { isCloudActive, supabaseClient } from './supabase.js?v=20261216-order-server-time-v2';
+import { isCloudActive, supabaseClient } from './supabase.js?v=20261217-customer-notices-v1';
 
 let generation = 0;
 let session = '';

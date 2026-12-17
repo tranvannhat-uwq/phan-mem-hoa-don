@@ -41,7 +41,7 @@
   
   <script defer src="js/vendor/chart.js?v=20261105-order-discount-v1"></script>
   <!-- Style CSS -->
-  <link rel="stylesheet" href="style.css?v=20261216-order-server-time-v2">
+  <link rel="stylesheet" href="style.css?v=20261217-customer-notices-v1">
 </head>
 <body>
 
@@ -2694,7 +2694,8 @@
           <div class="form-row-2">
             <div class="form-group" style="margin-bottom: 0;">
               <label class="form-label" for="cust-phone">Số điện thoại *</label>
-              <input type="tel" inputmode="tel" autocomplete="tel" class="form-control" id="cust-phone" required placeholder="Ví dụ: 0909123456" style="width: 100%;">
+              <input type="tel" inputmode="tel" autocomplete="tel" class="form-control" id="cust-phone" required placeholder="Ví dụ: 0909123456" style="width: 100%;" aria-describedby="cust-phone-error">
+              <div id="cust-phone-error" role="alert" style="color:var(--color-danger);font-size:0.8rem;line-height:1.4"></div>
             </div>
             <div class="form-group" style="margin-bottom: 0;">
               <label class="form-label" for="cust-assigned-brand">Nhãn đại lý độc quyền</label>
@@ -3188,6 +3189,19 @@
 
   <!-- Toast Notification Container -->
   <div class="toast-container" id="toast-container"></div>
+  <dialog id="customer-notice" role="alertdialog" aria-labelledby="customer-notice-title" aria-describedby="customer-notice-message">
+    <div class="customer-notice-body">
+      <span class="customer-notice-icon" aria-hidden="true"><i data-lucide="alert-triangle"></i></span>
+      <div>
+        <h2 id="customer-notice-title"></h2>
+        <p id="customer-notice-message"></p>
+      </div>
+    </div>
+    <form method="dialog">
+      <button type="submit" class="btn btn-secondary" value="cancel" hidden>Sửa số điện thoại</button>
+      <button type="submit" class="btn btn-primary" value="accept">Đã hiểu</button>
+    </form>
+  </dialog>
 
   <!-- Printable Invoice Template (Hidden on Screen, visible in Print mode) -->
   <div id="print-invoice-template">
@@ -4548,8 +4562,9 @@
     </div>
     <div class="form-row-2 quick-customer-pair" style="margin-bottom: 0.5rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem;">
       <div class="form-group" style="margin-bottom: 0;">
-        <label class="form-label" style="font-size: 0.75rem; margin-bottom: 0.25rem;">Số điện thoại</label>
-        <input type="text" class="form-control" id="quick-cust-phone" placeholder="Ví dụ: 0909123456">
+        <label for="quick-cust-phone" class="form-label" style="font-size: 0.75rem; margin-bottom: 0.25rem;">Số điện thoại</label>
+        <input type="tel" class="form-control" id="quick-cust-phone" placeholder="Ví dụ: 0909123456" aria-describedby="quick-cust-phone-error">
+        <div id="quick-cust-phone-error" role="alert" style="color:var(--color-danger);font-size:0.8rem;line-height:1.4"></div>
       </div>
       <div class="form-group" style="margin-bottom: 0;">
         <label class="form-label" style="font-size: 0.75rem; margin-bottom: 0.25rem;">Nhãn đại lý độc quyền</label>
@@ -4619,6 +4634,6 @@
   <script src="js/login-entry.js?v=20261105-order-discount-v1"></script>
   <!-- App logic -->
   <script type="module" src="js/customer-care-landing.js?v=20261105-order-discount-v1"></script>
-  <script type="module" src="js/main.js?v=20261216-order-server-time-v2"></script>
+  <script type="module" src="js/main.js?v=20261217-customer-notices-v1"></script>
 </body>
 </html>

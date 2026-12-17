@@ -1,23 +1,24 @@
+import { customerSaveIssue, showCustomerNotice } from './customer-notice.js?v=20261217-customer-notices-v1';
 import { state } from '../state.js';
-import { dbCreateQuickCustomer, cacheCustomersLocally } from '../services/supabase.js?v=20261216-order-server-time-v2';
-import { createListPagination } from './list-pagination.js?v=20261216-order-server-time-v2';
+import { dbCreateQuickCustomer, cacheCustomersLocally } from '../services/supabase.js?v=20261217-customer-notices-v1';
+import { createListPagination } from './list-pagination.js?v=20261217-customer-notices-v1';
 import { showToast, formatCurrency, safeCreateIcons, formatPhoneNumber, isSameUser, getProvinceNameByCode, getManagerDisplayName, getUserDisplayName, PROVINCES, makeSelectSearchable, getCompanyIdByBrand, normalizeCompanyId, formatDateOnly } from '../utils.js';
-import { dbSaveCustomer, dbDeleteCustomer, dbDeleteCustomersBulk, dbSaveCustomersBulk, dbImportCustomerFinancialBaselines, dbFetchCustomers, dbFetchCustomerById, dbRefreshCustomerFinancialState, dbReadCashbookDetail, dbRecordCustomerPayment, dbAdjustCustomerDebt, dbFetchCustomerOrderHistory, dbFetchCustomersOrderHistory, dbFetchRevertibleOrderAmendments, dbRevertOrderAmendment, dbFetchCustomerDebtOrderEventSnapshot, dbFetchOrdersForHistoryRange, isCloudActive } from '../services/supabase.js?v=20261216-order-server-time-v2';
-import { getCashbookDisplayCode } from '../domain/cashbook.js?v=20261216-order-server-time-v2';
-import { renderAll } from '../main.js?v=20261216-order-server-time-v2';
-import { applyActivePriceListToInvoice, resetInvoiceCustomer } from './invoice.js?v=20261216-order-server-time-v2';
-import { addCashbookTransaction } from './so_quy.js?v=20261216-order-server-time-v2';
+import { dbSaveCustomer, dbDeleteCustomer, dbDeleteCustomersBulk, dbSaveCustomersBulk, dbImportCustomerFinancialBaselines, dbFetchCustomers, dbFetchCustomerById, dbRefreshCustomerFinancialState, dbReadCashbookDetail, dbRecordCustomerPayment, dbAdjustCustomerDebt, dbFetchCustomerOrderHistory, dbFetchCustomersOrderHistory, dbFetchRevertibleOrderAmendments, dbRevertOrderAmendment, dbFetchCustomerDebtOrderEventSnapshot, dbFetchOrdersForHistoryRange, isCloudActive } from '../services/supabase.js?v=20261217-customer-notices-v1';
+import { getCashbookDisplayCode } from '../domain/cashbook.js?v=20261217-customer-notices-v1';
+import { renderAll } from '../main.js?v=20261217-customer-notices-v1';
+import { applyActivePriceListToInvoice, resetInvoiceCustomer } from './invoice.js?v=20261217-customer-notices-v1';
+import { addCashbookTransaction } from './so_quy.js?v=20261217-customer-notices-v1';
 import {
   getOrderFinancialBreakdown,
   isSalesReturnActive,
   getSalesReturnRefundAmount
-} from '../domain/order-financials.js?v=20261216-order-server-time-v2';
-import { buildCustomerDebtDisplayHistory, collectCustomerDebt, getCustomerDebtBusinessDate, getCustomerDebtPostingDate, getCustomerTotalPayments, withCustomerReturnDocuments } from '../domain/customer-debt.js?v=20261216-order-server-time-v2';
+} from '../domain/order-financials.js?v=20261217-customer-notices-v1';
+import { buildCustomerDebtDisplayHistory, collectCustomerDebt, getCustomerDebtBusinessDate, getCustomerDebtPostingDate, getCustomerTotalPayments, withCustomerReturnDocuments } from '../domain/customer-debt.js?v=20261217-customer-notices-v1';
 import { businessDateKey, parseExcelDate } from '../domain/import-date.js';
 import { buildCustomerImportColumnMap, normalizeExcelHeader, normalizeExcelSheetName } from '../domain/customer-import-columns.js';
 import { customerDateKey, customerDaysSince, finiteCustomerNumber, normalizeCustomerSearch, queryCustomerRows } from '../domain/customer-query.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261216-order-server-time-v2';
-import { renderDealerSupportHistory } from './dealer-support.js?v=20261216-order-server-time-v2';
+import { isActiveUser } from '../domain/user-status.js?v=20261217-customer-notices-v1';
+import { renderDealerSupportHistory } from './dealer-support.js?v=20261217-customer-notices-v1';
 
 let pendingCustomerPaymentKey = '';
 let customerDebtAdjustmentsHidden = false;
@@ -1429,9 +1430,22 @@ export function closeCustomerModal() {
 function clearCustomerFieldError(field) {
   if (!field) return;
   field.classList.remove('customer-field-invalid');
+  if (field === document.getElementById('cust-phone')) {
+    const error = document.getElementById('cust-phone-error');
+    if (error) error.textContent = '';
+  }
   field.closest('.searchable-select-wrapper')
     ?.querySelector('.searchable-select-trigger')
     ?.classList.remove('customer-field-invalid');
+}
+
+function showCustomerPhoneError(message) {
+  const field = document.getElementById('cust-phone');
+  const error = document.getElementById('cust-phone-error');
+  if (error) error.textContent = message;
+  field.classList.add('customer-field-invalid');
+  field.focus();
+  void showCustomerNotice({ title: 'Số điện thoại đã được sử dụng', message, focus: field });
 }
 
 function validateCustomerForm() {
@@ -1457,7 +1471,7 @@ function validateCustomerForm() {
   visibleControl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   if (visibleControl && !visibleControl.hasAttribute('tabindex')) visibleControl.setAttribute('tabindex', '-1');
   visibleControl?.focus({ preventScroll: true });
-  showToast(message, 'warning');
+  void showCustomerNotice({ title: 'Thiếu thông tin khách hàng', message, focus: visibleControl });
   return false;
 }
 
@@ -1476,7 +1490,7 @@ export async function saveCustomer() {
     : null;
 
   if (state.currentUser?.role === 'sale' && isEditing) {
-    showToast('Kinh doanh không được sửa thông tin khách hàng đã thêm. Vui lòng liên hệ quản trị/kế toán để cập nhật.', 'warning');
+    void showCustomerNotice({ title: 'Không có quyền sửa khách hàng', message: 'Hãy liên hệ quản trị viên hoặc kế toán để cập nhật hồ sơ.' });
     closeCustomerModal();
     return;
   }
@@ -1495,11 +1509,11 @@ export async function saveCustomer() {
   const pricelistId = document.getElementById('cust-pricelist').value;
   
   if (!assignedBrand) {
-    showToast('Vui lòng chọn nhãn đại lý độc quyền!', 'warning');
+    void showCustomerNotice({ message: 'Vui lòng chọn nhãn đại lý độc quyền.' });
     return;
   }
   if (!pricelistId && !isSale) {
-    showToast('Vui lòng chọn bảng giá mặc định áp dụng!', 'warning');
+    void showCustomerNotice({ message: 'Vui lòng chọn bảng giá mặc định áp dụng.' });
     return;
   }
   
@@ -1521,7 +1535,7 @@ export async function saveCustomer() {
     c.code === code && (!isEditing || String(c.id) !== String(editId))
   ));
   if (duplicateCode) {
-    showToast('Mã khách hàng đã tồn tại trên hệ thống!', 'danger');
+    void showCustomerNotice({ ...customerSaveIssue({ code: 'CUSTOMER_CODE_EXISTS' }), focus: document.getElementById('cust-code') });
     return;
   }
   
@@ -1529,11 +1543,12 @@ export async function saveCustomer() {
   if (cleanPhone) {
     const duplicatePhone = state.customers.some(c => {
       if (isEditing && String(c.id) === String(editId)) return false;
+      if (c.deletedAt || c.deleted_at) return false;
       const cPhone = (c.phone || '').replace(/\D/g, '');
       return cPhone === cleanPhone;
     });
     if (duplicatePhone) {
-      showToast('Số điện thoại đã được đăng ký cho khách hàng khác!', 'danger');
+      showCustomerPhoneError('Số điện thoại đã có trong danh sách. Hãy tìm khách hàng bằng số này hoặc sửa lại số vừa nhập.');
       return;
     }
   }
@@ -1646,15 +1661,20 @@ export async function saveCustomer() {
       showToast(isEditing ? 'Cập nhật khách hàng thành công!' : 'Thêm khách hàng thành công!');
     }
   } catch (error) {
-    console.error(cloudSaveSucceeded ? 'Không thể cập nhật giao diện khách hàng:' : 'Không thể lưu khách hàng:', error);
-    if (user === state.currentUser) {
-      if (cloudSaveSucceeded) {
-        if (document.getElementById('customer-modal')?.dataset.formSession === formSession) closeCustomerModal();
-        showToast('Đã lưu khách hàng. Vui lòng tải lại trang để cập nhật giao diện.', 'warning');
-      } else {
-        showToast(error.message || 'Không thể lưu khách hàng. Vui lòng thử lại.', 'danger');
-      }
+    const modal = document.getElementById('customer-modal');
+    if (user !== state.currentUser || modal?.dataset.formSession !== formSession || !modal.classList.contains('active')) return;
+    if (cloudSaveSucceeded) {
+      closeCustomerModal();
+      void showCustomerNotice({ title: 'Đã lưu khách hàng', message: 'Danh sách chưa cập nhật. Hãy tải lại trang để xem hồ sơ vừa lưu.' });
+      return;
     }
+    const issue = customerSaveIssue(error);
+    if (issue.field === 'phone') {
+      if (document.getElementById('cust-phone').value.trim() === phone) showCustomerPhoneError(issue.message);
+      return;
+    }
+    const fieldId = issue.field === 'manager' ? 'cust-managed-by' : 'cust-' + issue.field;
+    void showCustomerNotice({ ...issue, focus: issue.field && document.getElementById(fieldId) });
   } finally {
     customerSaveInFlight = false;
     if (submit) { submit.disabled = false; submit.textContent = submit.dataset.idleLabel || 'Lưu thông tin'; }

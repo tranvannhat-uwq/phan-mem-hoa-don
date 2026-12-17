@@ -14,9 +14,9 @@ import {
   dbSaveSemiFinishedBulk,
   dbDeleteAllSemiFinished,
   dbSaveCashbookTransaction
-} from '../services/supabase.js?v=20261216-order-server-time-v2';
-import { renderAll } from '../main.js?v=20261216-order-server-time-v2';
-import { renderPurchasesPanel } from './purchases.js?v=20261216-order-server-time-v2';
+} from '../services/supabase.js?v=20261217-customer-notices-v1';
+import { renderAll } from '../main.js?v=20261217-customer-notices-v1';
+import { renderPurchasesPanel } from './purchases.js?v=20261217-customer-notices-v1';
 
 // --- TRÌNH VẼ GIAO DIỆN (RENDERERS) ---
 

@@ -1,21 +1,22 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261216-order-server-time-v2';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261217-customer-notices-v1';
+import { normalizeCustomerPhone } from '../domain/customer-query.js';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
 import { createApplicationEgressReporter } from '../domain/application-egress.js';
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261216-order-server-time-v2';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261216-order-server-time-v2';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261217-customer-notices-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261217-customer-notices-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createEgressMeter } from '../domain/egress-metrics.js';
-import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261216-order-server-time-v2';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261216-order-server-time-v2';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261216-order-server-time-v2';
+import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261217-customer-notices-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261217-customer-notices-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261217-customer-notices-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261216-order-server-time-v2';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261217-customer-notices-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -3409,23 +3410,41 @@ function mapCustomerToDbRow(customer) {
 }
 
 export async function dbSaveCustomer(customer) {
-  if (isCloudActive && supabaseClient) {
-    try {
-      const dbRow = mapCustomerToDbRow(customer);
-      
-      const { error } = await supabaseClient
-        .from(tableCustomersName)
-        .upsert(dbRow, { onConflict: 'id' });
-        
-      if (error) throw error;
-      return true;
-    } catch(err) {
-      console.error(err);
-      showToast('Không thể lưu khách hàng lên đám mây: ' + err.message, 'danger');
-      return false;
-    }
-  }
+  if (!isCloudActive || !supabaseClient) return true;
+  const { error } = await supabaseClient.from(tableCustomersName)
+    .upsert(mapCustomerToDbRow(customer), { onConflict: 'id' });
+  if (error) throw error;
   return true;
+}
+
+// Match the quick-create RPC's primary phone rule, including punctuation in
+// stored numbers. RLS limits this query to profiles the caller may see.
+export async function dbFindCustomersByPhone(phone) {
+  const digits = normalizeCustomerPhone(phone);
+  if (!digits) return [];
+  if (!isCloudActive) {
+    const actor = state.currentUser;
+    if (!actor) throw new Error('Cần đăng nhập.');
+    return (state.customers || []).filter(row => !row.deletedAt && !row.deleted_at
+      && (actor.role !== 'sale' || isSameUser(row.managedBy, actor.username))
+      && normalizeCustomerPhone(row.phone) === digits).slice(0, 2);
+  }
+  // Bound the size of the GET filter. Longer inputs still go through the RPC.
+  if (digits.length > 32) return [];
+  const client = supabaseClient;
+  const scope = invoiceSearchActorScope();
+  if (!client || !state.currentUser) throw new Error('Cần kết nối Cloud.');
+  const gap = '[^0-9]*';
+  const pattern = '^' + gap + digits.split('').join(gap) + gap + '$';
+  const { data, error } = await client.from(tableCustomersName)
+    .select('id,code,name,phone,status')
+    .is('deleted_at', null)
+    .regexMatch('phone', pattern)
+    .limit(2);
+  if (error || client !== supabaseClient || scope !== invoiceSearchActorScope()) {
+    throw new Error('Không thể xác minh số điện thoại.');
+  }
+  return (data || []).filter(row => normalizeCustomerPhone(row.phone) === digits);
 }
 
 // Customer creation from orders and the customer directory is available to every role,
@@ -3435,30 +3454,24 @@ export async function dbSaveCustomer(customer) {
 export async function dbCreateQuickCustomer(customer) {
   if (!isCloudActive || !supabaseClient) return true;
 
-  try {
-    const command = {
-      id: customer.id,
-      code: customer.code,
-      name: customer.name,
-      phone: customer.phone || '',
-      address: customer.address || '',
-      province: customer.brandDiscounts?.province || customer.province || '',
-      assignedBrand: customer.assignedBrand || 'Tất cả',
-      pricelistId: normalizeNewCustomerPriceListId(customer.pricelistId),
-      managedBy: customer.managedBy || null,
-      notes: customer.notes || 'Thêm nhanh từ màn hình lên đơn'
-    };
-    const { data, error } = await supabaseClient.rpc('rpc_create_quick_customer', {
-      p_customer: command
-    });
-    if (error) throw error;
-    if (!data?.success) throw new Error(data?.message || 'Máy chủ không tạo được khách hàng');
-    return data.customer || true;
-  } catch (err) {
-    console.error(err);
-    showToast('Không thể thêm nhanh khách hàng: ' + (err.message || 'Lỗi hệ thống'), 'danger');
-    return false;
-  }
+  const command = {
+    id: customer.id,
+    code: customer.code,
+    name: customer.name,
+    phone: customer.phone || '',
+    address: customer.address || '',
+    province: customer.brandDiscounts?.province || customer.province || '',
+    assignedBrand: customer.assignedBrand || 'Tất cả',
+    pricelistId: normalizeNewCustomerPriceListId(customer.pricelistId),
+    managedBy: customer.managedBy || null,
+    notes: customer.notes || 'Thêm nhanh từ màn hình lên đơn'
+  };
+  const { data, error } = await supabaseClient.rpc('rpc_create_quick_customer', {
+    p_customer: command
+  });
+  if (error) throw error;
+  if (!data?.success) throw new Error(data?.message || 'Máy chủ không tạo được khách hàng');
+  return data.customer || true;
 }
 
 export async function dbSaveCustomersBulk(customers) {
@@ -5978,6 +5991,7 @@ function mapInvoiceCustomerRow(row = {}) {
     customerGroupId: row.customer_group_id || '',
     managedBy: row.managed_by || '',
     status: row.status || 'active',
+    deletedAt: row.deleted_at || null,
     notes: row.notes || ''
   };
 }
