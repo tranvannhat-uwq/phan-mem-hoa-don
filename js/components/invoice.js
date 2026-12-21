@@ -1,22 +1,24 @@
-import { customerSaveIssue, showCustomerNotice } from './customer-notice.js?v=20261217-customer-notices-v1';
+import { customerSaveIssue, showCustomerNotice } from './customer-notice.js?v=20261221-invoice-debt-v1';
 import { state } from '../state.js';
 import { showToast, formatCurrency, formatNumber, formatPhoneNumber, safeCreateIcons, getColorPercentFromCode, calculateColorMarkedUpPrice, isSameUser, getProvinceNameByCode, PROVINCES, makeSelectSearchable, docSoTienBangChu, getUserCompanyId, getRevenueAttributes, getBrandById, getBrandName, getCompanyName, getCustomerName, getUserById, getUserDisplayName, getPricelistName } from '../utils.js';
-import { dbSaveOrder, dbCreateQuickCustomer, dbFindCustomersByPhone, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261217-customer-notices-v1';
-import { renderAll, switchTab } from '../main.js?v=20261217-customer-notices-v1';
-import { populatePricelistsDropdowns } from './pricelists.js?v=20261217-customer-notices-v1';
-import { generateUniqueCustomerCode } from './customers.js?v=20261217-customer-notices-v1';
-import { addCashbookTransaction } from './so_quy.js?v=20261217-customer-notices-v1';
-import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261217-customer-notices-v1';
+import { dbSaveOrder, dbCreateQuickCustomer, dbFindCustomersByPhone, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261221-invoice-debt-v1';
+import { renderAll, switchTab } from '../main.js?v=20261221-invoice-debt-v1';
+import { populatePricelistsDropdowns } from './pricelists.js?v=20261221-invoice-debt-v1';
+import { generateUniqueCustomerCode } from './customers.js?v=20261221-invoice-debt-v1';
+import { addCashbookTransaction } from './so_quy.js?v=20261221-invoice-debt-v1';
+import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261221-invoice-debt-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
-import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261217-customer-notices-v1';
-import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261217-customer-notices-v1';
-import { chargeCustomerDebt, getOrderDebtSnapshot, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261217-customer-notices-v1';
+import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261221-invoice-debt-v1';
+import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261221-invoice-debt-v1';
+import { chargeCustomerDebt, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261221-invoice-debt-v1';
 import { getOrderDisplayCode } from '../domain/order-display.js';
-import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime, formatOrderBusinessDateTime } from '../domain/order-business-date.js?v=20261217-customer-notices-v1';
+import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime, formatOrderBusinessDateTime } from '../domain/order-business-date.js?v=20261221-invoice-debt-v1';
 import { reorderOrderItems } from '../domain/order-edit.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261217-customer-notices-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261221-invoice-debt-v1';
 
 let currentOrderToPrint = null;
+let printRequest = 0;
+let readOnlyInvoice = null;
 let lastFinalizedOrder = null;
 let isSavingOrder = false;
 let quickCustomerSession = 0;
@@ -95,6 +97,8 @@ export function resetInvoiceLookupSession() {
   invoiceProductSearchPromise = null;
   invoiceProductSearchPromiseKey = '';
   currentOrderToPrint = null;
+  readOnlyInvoice = null;
+  printRequest++;
   lastFinalizedOrder = null;
   const customerInput = document.getElementById('invoice-customer-search');
   if (customerInput) {
@@ -1868,6 +1872,7 @@ export function prepareInvoiceCustomerReselection(searchValue = '', shouldFocus 
 }
 
 export function resetInvoiceBuilder() {
+  readOnlyInvoice = null;
   clearPendingOrderIdempotencyKey();
   state.invoiceItems = [];
   const notesInput = document.getElementById('invoice-notes');
@@ -2220,12 +2225,28 @@ export async function renderAndPrintOrder(order, type = 'retail') {
     return false;
   }
 
-  const orderDebtSnapshot = type === 'agent' && order?.status === 'settled' && order?.customerId
+  const request = ++printRequest;
+  const user = state.currentUser;
+  const epoch = state.retentionEpoch;
+  const current = () => request === printRequest && user === state.currentUser && epoch === state.retentionEpoch;
+  const posted = ['settled', 'partially_returned', 'returned'].includes(order?.status);
+  const orderDebtSnapshot = type === 'agent' && posted && order.customerId
     ? await dbFetchOrderDebtSnapshot(order.id, order.customerId)
     : null;
-  if (type === 'agent' && order?.status === 'settled' && order?.customerId && !orderDebtSnapshot) {
-    showToast('Không tải được snapshot công nợ của hóa đơn. Đã dừng in để tránh hiển thị sai Nợ cũ.', 'danger');
-    return false;
+  if (!current()) return false;
+  if (type === 'agent' && posted && order.customerId) {
+    if (!orderDebtSnapshot) {
+      void showCustomerNotice({ title: 'Đã dừng in để tránh sai công nợ',
+        message: 'Chưa đối chiếu được hóa đơn với sổ công nợ. Hãy tải lại lịch sử đơn và thử in lại. Nếu vẫn gặp lỗi, hãy báo kế toán kiểm tra.' });
+      return false;
+    }
+    const total = Math.round(Number(order.totalPayable) + Number(order.shippingFeeAmount ?? order.shippingFeeValue ?? 0));
+    if (orderDebtSnapshot.orderId !== order.id || orderDebtSnapshot.customerId !== order.customerId
+        || orderDebtSnapshot.amount !== total || orderDebtSnapshot.paid !== Math.round(Number(order.paidAmount ?? order.otherFeeAmount ?? 0))) {
+      void showCustomerNotice({ title: 'Thông tin hóa đơn đã thay đổi',
+        message: 'Hãy tải lại lịch sử đơn và mở bản mới nhất trước khi in để số tiền khớp với công nợ.' });
+      return false;
+    }
   }
   // Cập nhật tiêu đề hóa đơn và kích thước logo theo loại bản in
   const titleEl = document.querySelector('#print-invoice-template h1');
@@ -2374,6 +2395,7 @@ export async function renderAndPrintOrder(order, type = 'retail') {
   }
 
   await logoPromise;
+  if (!current()) return false;
 
   // Điền các trường thông tin chi tiết của công ty lên hóa đơn
   const companyAddressMainEl = document.getElementById('print-company-address-main');
@@ -2599,32 +2621,11 @@ export async function renderAndPrintOrder(order, type = 'retail') {
     // Hóa đơn bán hàng (Đại lý & Bán lẻ) dùng chung mẫu in chuẩn như yêu cầu
     const isRetail = type === 'retail';
     const summaryLabelColspan = 7;
-    let oldDebt = 0;
-    let newDebt = 0;
-    let hasDebtInfo = false;
-    
-    if (type !== 'retail' && order.customerId) {
-      const cust = state.customers.find(c => c.id === order.customerId);
-      if (cust) {
-        hasDebtInfo = true;
-        const debtSnapshot = getOrderDebtSnapshot(order, cust, orderDebtSnapshot);
-        const isSettledOrder = order.status === 'settled';
-        if (!isSettledOrder) {
-          oldDebt = cust.debt || 0;
-          newDebt = oldDebt;
-        } else if (debtSnapshot) {
-          oldDebt = debtSnapshot.debtBefore;
-          newDebt = debtSnapshot.debtAfter;
-        } else {
-          // A finalized agent invoice is guarded before rendering. Never
-          // infer its historical debt from mutable customer/browser state.
-          hasDebtInfo = false;
-        }
-      }
-    }
-
+    // Reprints do not depend on whether the customer is on a cached list page.
+    // A draft has no posting yet, so it cannot claim a balance after posting.
     let debtRowsHtml = '';
-    if (hasDebtInfo) {
+    if (orderDebtSnapshot) {
+      const { debtBefore: oldDebt, debtAfter: newDebt } = orderDebtSnapshot;
       debtRowsHtml = `
         <tr>
           <td colspan="${summaryLabelColspan}" style="font-weight: bold; text-align: left; padding: 4px 8px;">Nợ cũ</td>
@@ -2670,7 +2671,7 @@ export async function renderAndPrintOrder(order, type = 'retail') {
     const printSubtotal = order.subtotal !== undefined ? order.subtotal : (isRetail ? sumSubTotal - order.totalDiscount : sumSubTotal);
     const printDiscount = order.discountAmount || 0;
     const printOtherFee = order.otherFeeAmount || 0;
-    const printShippingFee = order.shippingFeeAmount || order.shippingFeeValue || 0;
+    const printShippingFee = order.shippingFeeAmount ?? order.shippingFeeValue ?? 0;
     const printPaidAmount = Math.max(0, Number(order.paidAmount ?? printOtherFee ?? 0));
     const printTotalAfterDiscount = Math.max(
       0,
@@ -2808,11 +2809,17 @@ export async function renderAndPrintOrder(order, type = 'retail') {
     }
   }
 
-  // Gọi lệnh in của trình duyệt
-  window.print();
+  // Ctrl+P must never reuse a previous customer's template after a failed lookup.
+  document.body.classList.add('printing-invoice');
+  try {
+    window.print();
+  } finally {
+    document.body.classList.remove('printing-invoice');
+  }
 }
 
 export function openPrintTypeModal(order) {
+  printRequest++;
   currentOrderToPrint = order;
   const modal = document.getElementById('print-type-modal');
   if (modal) modal.classList.add('active');
@@ -3014,6 +3021,7 @@ export function setupInvoiceCreator() {
     printBtn.addEventListener('click', () => {
       // Saving resets the builder, but the user must still be able to print
       // the order that was just finalized without opening History first.
+      if (readOnlyInvoice) return openPrintTypeModal(readOnlyInvoice);
       const order = state.invoiceItems.length > 0 ? compileActiveOrder() : lastFinalizedOrder;
       if (order) {
         openPrintTypeModal(order);
@@ -3356,6 +3364,7 @@ async function applyInvoiceCustomer(customer, scope, sequence) {
 // Lắng nghe sự kiện để đồng bộ render bảng khi load đơn nháp từ module history
 document.addEventListener('loadDraftOrder', (e) => {
   const { order, isReadOnly } = e.detail;
+  readOnlyInvoice = isReadOnly ? order : null;
   if (isReadOnly) {
     // A finalized read-only order keeps its immutable historical snapshots.
     renderInvoiceTable();

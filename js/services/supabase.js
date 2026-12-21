@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261217-customer-notices-v1';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261221-invoice-debt-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
@@ -8,15 +8,15 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261217-customer-notices-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261217-customer-notices-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261221-invoice-debt-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261221-invoice-debt-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createEgressMeter } from '../domain/egress-metrics.js';
-import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261217-customer-notices-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261217-customer-notices-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261217-customer-notices-v1';
+import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261221-invoice-debt-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261221-invoice-debt-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261221-invoice-debt-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261217-customer-notices-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261221-invoice-debt-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -1138,39 +1138,42 @@ async function hydrateCustomerDebtHistory(customers) {
   return customers;
 }
 
-async function fetchCustomerDebtRows(customerId) {
-  const rows = [];
-  const pageSize = 1000;
-  for (let from = 0; ; from += pageSize) {
-    const { data, error } = await supabaseClient
-      .from(tableCustomerDebtTransactionsName)
-      .select('*')
-      .eq('customer_id', customerId)
-      .order('created_at', { ascending: true })
-      .order('id', { ascending: true })
-      .range(from, from + pageSize - 1);
-    if (error) throw error;
-    rows.push(...(data || []));
-    if (!data || data.length < pageSize) break;
+// One MVCC snapshot for balances, ordered postings, voids, corrections and
+// returns. A cache merge here would resurrect old or purged transactions.
+async function fetchCustomerDebtRows(customerId, orderId = null) {
+  const client = supabaseClient;
+  const user = state.currentUser;
+  const epoch = state.retentionEpoch;
+  const scope = invoiceSearchActorScope();
+  const { data, error } = await client.rpc('rpc_customer_debt_statement', {
+    p_customer_id: customerId, p_order_id: orderId
+  });
+  if (error) throw error;
+  if (!isCloudActive || !user || client !== supabaseClient || user !== state.currentUser
+      || scope !== invoiceSearchActorScope() || epoch !== state.retentionEpoch) throw new Error('session_changed');
+  if (data?.customer?.id !== customerId || !Number.isSafeInteger(data.customer.debt)
+      || !Array.isArray(data.ledger) || !Array.isArray(data.returns)
+      || (data.opening && (data.opening.customer_id !== customerId || !Number.isSafeInteger(data.opening.debt_opening)))
+      || data.returns.some(row => row.customer_id !== customerId)
+      || (orderId && (data.invoice?.id !== orderId || data.invoice?.customer_id !== customerId))) {
+    throw new Error('Invalid customer statement');
   }
-  const [voidRows, correctionRows, checkpoint] = await Promise.all([
-    fetchCustomerDebtAmendmentVoidRows(customerId),
-    fetchCustomerDebtHistorySuppressions(customerId),
-    state.retentionCutoff ? supabaseClient.from('retention_customer_balances').select('*').eq('customer_id', customerId).maybeSingle() : Promise.resolve({ data: null, error: null })
-  ]);
-  if (checkpoint.error) throw checkpoint.error;
-  if (checkpoint.data) rows.unshift(openingDebtRow(checkpoint.data));
-  const voidsByLedgerId = new Map((voidRows || []).map(row => [
-    String(row.ledger_id), row.reversal_amendment_id || ''
-  ]));
-  const correctionsByLedgerId = new Map((correctionRows || []).map(row => [
-    String(row.ledger_id), row.correction_key || ''
-  ]));
-  return rows.map(row => ({
-    ...row,
-    voided_by_amendment_id: voidsByLedgerId.get(String(row.id)) || null,
-    history_correction_key: correctionsByLedgerId.get(String(row.id)) || null
-  }));
+  const ids = new Set();
+  let balance = data.opening?.debt_opening ?? (data.ledger.length ? data.ledger[0].balance_before : data.customer.debt);
+  if (!Number.isSafeInteger(balance)) throw new Error('Missing opening balance');
+  for (const row of data.ledger) {
+    if (row.customer_id !== customerId || !row.id || ids.has(row.id)
+        || !Number.isSafeInteger(row.debt_change) || !row.transaction_type
+        || !Number.isFinite(Date.parse(row.created_at || row.transaction_date))) {
+      throw new Error('Invalid customer posting');
+    }
+    ids.add(row.id);
+    balance += row.debt_change;
+  }
+  if (balance !== data.customer.debt) throw new Error('Customer balance does not reconcile');
+  const ledgerRows = data.opening ? [openingDebtRow(data.opening), ...data.ledger] : data.ledger;
+  return { customerRow: data.customer, invoice: data.invoice, ledgerRows,
+    returnDocuments: data.returns.map(mapCustomerReturnDocument) };
 }
 
 async function fetchCustomerDebtHistorySuppressions(customerId = null) {
@@ -3957,42 +3960,32 @@ export async function dbFetchCashbookTransactionById(cashbookId) {
   }
 }
 
-export async function dbFetchCustomerReturnDocuments(customerId) {
-  if (!isCloudActive || !supabaseClient || !customerId) return null;
-  const rows = [];
-  const pageSize = 100;
-  for (let from = 0; ; from += pageSize) {
-    const { data, error } = await supabaseClient.from(tableSalesReturnsName)
-      .select('id,customer_id,sale_id,order_id,total_refund,total_return_amount,debt_reduction_amount,refund_amount,refund_cashbook_transaction_id,status,created_at,return_date,reason')
-      .eq('customer_id', customerId).order('created_at', { ascending: true }).order('id', { ascending: true })
-      .range(from, from + pageSize - 1);
-    if (error) throw error;
-    rows.push(...(data || []));
-    if (!data || data.length < pageSize) break;
-  }
-  return rows.map(row => ({ id: row.id, customerId: row.customer_id,
+function mapCustomerReturnDocument(row) {
+  return { id: row.id, customerId: row.customer_id,
     saleId: row.sale_id || row.order_id, totalRefund: Number(row.total_refund || row.total_return_amount || 0),
     debtReductionAmount: Number(row.debt_reduction_amount || 0), refundAmount: Number(row.refund_amount || 0),
     refundCashbookId: row.refund_cashbook_transaction_id, status: row.status,
-    createdAt: row.created_at, returnDate: row.return_date || row.created_at, reason: row.reason || '' }));
+    createdAt: row.created_at, returnDate: row.return_date || row.created_at, reason: row.reason || '' };
 }
 
 export async function dbRefreshCustomerFinancialState(customerId, { includeHistory = true } = {}) {
   if (!isCloudActive || !supabaseClient || !customerId) return false;
+  const client = supabaseClient;
+  const user = state.currentUser;
+  const epoch = state.retentionEpoch;
   try {
-    const [{ data: customerRow, error: customerError }, ledgerRows, returnDocuments] = await Promise.all([
-      supabaseClient
-        .from(tableCustomersName)
+    let customerRow, ledgerRows, returnDocuments;
+    if (includeHistory) {
+      ({ customerRow, ledgerRows, returnDocuments } = await fetchCustomerDebtRows(customerId));
+    } else {
+      const { data, error } = await client.from(tableCustomersName)
         .select('id,debt,total_transaction,total_return,net_revenue,last_order_at,last_payment_at,updated_at')
         .eq('id', customerId)
-        .single(),
-      includeHistory ? fetchCustomerDebtRows(customerId) : Promise.resolve(null),
-      includeHistory ? dbFetchCustomerReturnDocuments(customerId).catch(error => {
-        console.warn('Could not load return documents for customer history:', error.message);
-        return null;
-      }) : Promise.resolve(null)
-    ]);
-    if (customerError) throw customerError;
+        .single();
+      if (error) throw error;
+      customerRow = data;
+    }
+    if (client !== supabaseClient || user !== state.currentUser || epoch !== state.retentionEpoch) return false;
 
     const customer = (state.customers || []).find(item => String(item.id) === String(customerId));
     if (!customer) return false;
@@ -4006,10 +3999,7 @@ export async function dbRefreshCustomerFinancialState(customerId, { includeHisto
     if (returnDocuments) customer.returnDocuments = returnDocuments;
 
     if (ledgerRows) {
-      customer.debtHistory = mergeCustomerDebtHistory(
-        parseDebtHistory(customer.debtHistory),
-        ledgerRows.map(mapCustomerDebtTransaction)
-      );
+      customer.debtHistory = ledgerRows.map(mapCustomerDebtTransaction);
     }
     writeCustomerCache(state.customers);
     return customer;
@@ -5932,26 +5922,14 @@ export async function dbAdjustCustomerDebt(customerId, newDebt, description, _cr
 
 // --- BỘ LỌC VÀ PHÂN TRANG HIỆU NĂNG CAO (SERVER-SIDE PAGINATION & LAZY LOADING) ---
 
-// Read the database-owned immutable debt snapshot for a finalized invoice.
-// Printing must fail closed when this RPC is unavailable: reconstructing a
-// historical balance from the current customer cache can silently change an
-// already-issued invoice after a backdated transaction is posted.
+// The at-issue snapshot can predate a correction to an earlier invoice.
 export async function dbFetchOrderDebtSnapshot(orderId, customerId) {
   if (!isCloudActive || !supabaseClient || !orderId || !customerId) return null;
   try {
-    const { data, error } = await supabaseClient.rpc('rpc_get_order_debt_snapshot', {
-      p_order_id: orderId,
-      p_customer_id: customerId
-    });
-    if (error) throw error;
-    const debtBefore = Number(data?.debtBefore);
-    const debtAfter = Number(data?.debtAfter);
-    if (!data || String(data.orderId || '') !== String(orderId)
-      || String(data.customerId || '') !== String(customerId)
-      || !Number.isFinite(debtBefore) || !Number.isFinite(debtAfter)) return null;
-    return { ...data, debtBefore, debtAfter };
+    const { invoice, ledgerRows, returnDocuments, customerRow } = await fetchCustomerDebtRows(customerId, orderId);
+    return effectiveInvoiceDebt(invoice, ledgerRows.map(mapCustomerDebtTransaction), returnDocuments, customerRow.debt);
   } catch (error) {
-    console.warn('Could not load authoritative order debt snapshot for printing:', error);
+    console.warn('Could not verify invoice debt:', error);
     return null;
   }
 }

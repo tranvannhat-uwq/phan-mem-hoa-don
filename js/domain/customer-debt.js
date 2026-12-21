@@ -97,8 +97,11 @@ export function getOrderDebtSnapshot(order = {}, customer = {}, ledgerSnapshot =
   const source = ledgerSnapshot || historyEntry;
   if (!source) return null;
 
-  const debtBefore = Number(source.debtBefore ?? source.balance_before);
-  const debtAfter = Number(source.debtAfter ?? source.balance_after);
+  const before = source.debtBefore ?? source.balance_before;
+  const after = source.debtAfter ?? source.balance_after;
+  if (before == null || after == null || before === '' || after === '') return null;
+  const debtBefore = Number(before);
+  const debtAfter = Number(after);
   if (!Number.isFinite(debtBefore) || !Number.isFinite(debtAfter)) return null;
   return { debtBefore: toDebtAmount(debtBefore), debtAfter: toDebtAmount(debtAfter) };
 }
@@ -164,10 +167,12 @@ export function projectEffectiveCustomerDebtHistory(history = []) {
   const entries = (Array.isArray(history) ? history : []).filter(entry =>
     entry && !entry.voidedByAmendmentId && !entry.voided_by_amendment_id
       && !entry.historyCorrectionKey && !entry.history_correction_key);
-  const byId = new Map(entries
-    .filter(entry => entry.id)
-    .map(entry => [String(entry.id), entry]));
   const hiddenIds = new Set();
+  // A later edit can reference the reversal row of an undone amendment.
+  // Follow its lineage without adding either voided delta to the statement.
+  const voided = new Map((Array.isArray(history) ? history : [])
+    .filter(row => row?.voidedByAmendmentId || row?.voided_by_amendment_id)
+    .map(row => [String(row.id), row]));
 
   for (const cancellation of entries) {
     const type = debtTransactionType(cancellation);
@@ -207,6 +212,13 @@ export function projectEffectiveCustomerDebtHistory(history = []) {
     const type = debtTransactionType(amendment);
     let targetId = debtRelationValue(amendment, 'amendsLedgerId', 'amends_ledger_id')
       || debtRelationValue(amendment, 'reversalOfId', 'reversal_of_id');
+    if (type === 'order_amend') {
+      const visited = new Set();
+      while (voided.has(targetId) && !visited.has(targetId)) {
+        visited.add(targetId);
+        targetId = debtRelationValue(voided.get(targetId), 'amendsLedgerId', 'amends_ledger_id');
+      }
+    }
     if (type === 'sale_payment_amend') {
       const orderId = debtRelationValue(amendment, 'orderId', 'order_id');
       const orderEntry = entries.find(entry =>
@@ -241,7 +253,10 @@ export function projectEffectiveCustomerDebtHistory(history = []) {
       // Alias the hidden delta to its visible target so a later amendment can
       // safely reference the immediately preceding amendment row.
       if (amendmentId) projected.set(amendmentId, target);
-      if (effectiveChange === 0) hiddenIds.add(targetId);
+      // A zero-value invoice still has a posting position. A transfer out
+      // removes the invoice from the former customer's statement.
+      if (effectiveChange === 0 && (debtTransactionType(target) !== 'order'
+          || amendmentId.startsWith('DTX-OAM-OUT-'))) hiddenIds.add(String(target.id));
       continue;
     }
 
@@ -390,8 +405,7 @@ export function buildCustomerDebtDisplayHistory(history = [], currentDebt = 0) {
     // balance. Legacy rows can contain stale before/after snapshots after old
     // imports, amendments or interrupted writes. Keep those immutable rows in
     // the database for audit, but do not repeat their broken arithmetic in the
-    // user-facing running balance. Invoice printing uses its own persisted
-    // order snapshot and is intentionally unaffected by this projection.
+    // user-facing running balance. Reprints read the same effective row.
     let balanceAfter = roundedCurrentDebt;
     for (let index = chronological.length - 1; index >= 0; index -= 1) {
       const entry = chronological[index];
@@ -403,40 +417,6 @@ export function buildCustomerDebtDisplayHistory(history = [], currentDebt = 0) {
       entry.debtBefore = balanceAfter - entry.debtChange;
       balanceAfter = entry.debtBefore;
     }
-
-    chronological.forEach(entry => {
-      delete entry.__hasDebtSnapshot;
-      delete entry.__displayOrder;
-    });
-    return chronological;
-  }
-
-  const firstSnapshotIndex = chronological.findIndex(entry => entry.__hasDebtSnapshot);
-  if (firstSnapshotIndex === -1) {
-    // Old browser/local rows may have no immutable snapshots at all.
-    let balanceAfter = toDebtAmount(currentDebt);
-    for (let index = chronological.length - 1; index >= 0; index -= 1) {
-      const entry = chronological[index];
-      entry.debtAfter = balanceAfter;
-      entry.debtBefore = balanceAfter - entry.debtChange;
-      balanceAfter = entry.debtBefore;
-    }
-  } else {
-    // Fill only legacy gaps between authoritative snapshots from the nearest
-    // known side. Existing snapshots are never shifted by currentDebt.
-    for (let index = firstSnapshotIndex - 1; index >= 0; index -= 1) {
-      const next = chronological[index + 1];
-      const entry = chronological[index];
-      entry.debtAfter = next.debtBefore;
-      entry.debtBefore = entry.debtAfter - entry.debtChange;
-    }
-    for (let index = firstSnapshotIndex + 1; index < chronological.length; index += 1) {
-      const previous = chronological[index - 1];
-      const entry = chronological[index];
-      if (entry.__hasDebtSnapshot) continue;
-      entry.debtBefore = previous.debtAfter;
-      entry.debtAfter = entry.debtBefore + entry.debtChange;
-    }
   }
 
   chronological.forEach(entry => {
@@ -444,6 +424,27 @@ export function buildCustomerDebtDisplayHistory(history = [], currentDebt = 0) {
     delete entry.__displayOrder;
   });
   return chronological;
+}
+
+// Use only a complete, server-scoped statement. Receipts and returns linked
+// to this order have their own posting positions and are not invoice rows.
+export function effectiveInvoiceDebt(invoice, ledger, returns, currentDebt) {
+  if (!invoice?.id || !invoice.customer_id || !Array.isArray(ledger) || !Array.isArray(returns)
+      || !Number.isSafeInteger(currentDebt)
+      || !['settled', 'partially_returned', 'returned'].includes(invoice.status)) return null;
+  const statement = buildCustomerDebtDisplayHistory(
+    withCustomerReturnDocuments(ledger, returns, invoice.customer_id), currentDebt);
+  const matches = statement.filter(row => row.transactionType === 'order'
+    && row.customerId === invoice.customer_id && row.orderId === invoice.id);
+  if (matches.length !== 1 || ![invoice.total_payable, invoice.shipping_fee_amount, invoice.paid_amount]
+    .every(value => Number.isFinite(value) && value >= 0)) return null;
+  const row = matches[0];
+  const amount = Math.round(invoice.total_payable + invoice.shipping_fee_amount);
+  const paid = Math.round(invoice.paid_amount);
+  if (!Number.isSafeInteger(amount) || paid > amount
+      || row.debtChange !== amount - paid || row.debtBefore + row.debtChange !== row.debtAfter) return null;
+  return { orderId: invoice.id, customerId: invoice.customer_id, debtBefore: row.debtBefore,
+    debtAfter: row.debtAfter, amount, paid, currentDebt, ledgerId: row.id };
 }
 
 /**

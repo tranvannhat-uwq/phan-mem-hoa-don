@@ -132,7 +132,27 @@ const migrationNames = [
   '0123_dealer_support_order_notes.sql',
   '0124_statement_scoped_rls_checks.sql',
   '0125_non_retryable_retention_conflicts.sql',
-  '0126_supplier_directory_dates.sql'
+  '0126_supplier_directory_dates.sql',
+  '0127_supplier_debt_report_import.sql',
+  '0128_supplier_debt_period_report.sql',
+  '0129_accounting_dashboard_access.sql',
+  '0130_inventory_product_sync.sql',
+  '0131_quick_customer_and_order_filter_fix.sql',
+  '0132_admin_system_status.sql',
+  '0133_purchase_discount.sql',
+  '0134_purchase_payment_advances.sql',
+  '0135_cashbook_display_numbers.sql',
+  '0136_purchase_discount_vat_timing.sql',
+  '0137_cashbook_supplier_debt_payments.sql',
+  '0138_seed_default_companies.sql',
+  '0139_bg03m_return_credit_correction.sql',
+  '0140_cashbook_supplier_advances.sql',
+  '0141_hide_cancelled_dealer_support.sql',
+  '0142_edit_purchase.sql',
+  '0143_retire_external_inventory_sync.sql',
+  '0144_purchase_inventory_product_catalog.sql',
+  '0145_order_server_time.sql',
+  '0146_customer_debt_statement.sql'
 ];
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const standaloneWarehouseMigrations = new Set(['0085', '0086', '0087']);
@@ -149,7 +169,7 @@ test('P0 migrations are ordered and tracked', () => {
       assert.doesNotMatch(sql, /INSERT INTO public\.schema_migrations\s*\(/i);
       return;
     }
-    assert.match(sql, new RegExp(`VALUES \\('${version}'`));
+    assert.match(sql, new RegExp(`VALUES\\s*\\('${version}'`));
     if (/^\s*DO \$migration\$/s.test(sql)) {
       assert.match(sql, /^DO \$migration\$[\s\S]*\$migration\$;\s*$/);
     } else {

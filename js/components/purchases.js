@@ -7,8 +7,8 @@ import {
   dbEditPurchase,
   dbGetPurchaseForEdit,
   dbRecordSupplierPayment
-} from '../services/supabase.js?v=20261217-customer-notices-v1';
-import { bomGateway } from '../services/bom.js?v=20261217-customer-notices-v1';
+} from '../services/supabase.js?v=20261221-invoice-debt-v1';
+import { bomGateway } from '../services/bom.js?v=20261221-invoice-debt-v1';
 
 let pendingPurchaseKey = '';
 let purchaseItemRowSequence = 0;
