@@ -25,8 +25,19 @@ test('historical returns still protect order edits and contribute to the correct
   assert.match(history, /Array\.from\(lookups\.periodActiveReturnsByOrderId\.values\(\)\)\.flat\(\)/);
 });
 
-test('both history views omit return management actions and their handlers', () => {
-  assert.doesNotMatch(history, /history-return-(?:btn|print-btn|cancel-btn)|showReturnBtn/);
-  assert.doesNotMatch(history, /openSalesReturnModal|processSalesReturnSubmit|cancelSalesReturn/);
+test('both history views open the same order-linked return dialog for finance roles', () => {
+  const source = history.slice(history.indexOf('function historyReturnButton'), history.indexOf('function getHistoryOrderActionContext'));
+  const render = (role, status) => Function('state', 'escapeHistoryHtml', 'order', source + '; return historyReturnButton(order)')(
+    { currentUser: { role } }, String, { id: 'HD1', status });
+  for (const role of ['admin','accounting']) {
+    assert.match(render(role,'settled'), /Trả hàng/);
+    assert.match(render(role,'partially_returned'), /Trả hàng/);
+    assert.match(render(role,'returned'), /Phiếu trả/);
+    for (const status of ['draft','cancelled','canceled']) assert.equal(render(role, status), '');
+  }
+  assert.equal(render('sale','settled'), '');
+  assert.match(history, /historyReturnButton\(order\)/);
+  assert.match(history, /historyReturnButton\(order, true\)/);
+  assert.match(history, /openLinkedOrderReturn\(btn.dataset.id/);
   assert.match(history, /export function printReturnSlip/);
 });

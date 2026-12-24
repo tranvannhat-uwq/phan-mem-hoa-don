@@ -1,20 +1,21 @@
 import { state } from '../state.js';
 import { showToast, formatCurrency, formatNumber, safeCreateIcons, formatDateTime, isSameUser, getManagerDisplayName, getCustomerName, getUserById, getUserDisplayName, getCompanyName, normalizeCompanyId, getCompanyIdByBrand, getCanonicalBrandName } from '../utils.js';
-import { dbDeleteOrder, dbDeleteAllOrders, dbCancelOrder, dbRefreshCustomerFinancialState, dbUpdateOrderNotes, dbLoadOrdersForHistoryRange, dbSearchOrdersForHistory, cacheOrdersLocally } from '../services/supabase.js?v=20261224-nano-orders-v1';
-import { ensurePanelCloudData, renderAll } from '../main.js?v=20261224-nano-orders-v1';
-import { openPrintTypeModal, resetInvoiceBuilder, syncInvoiceBusinessDateControl } from './invoice.js?v=20261224-nano-orders-v1';
-import { openHistoryOrderExportModal } from './customers.js?v=20261224-nano-orders-v1';
+import { dbDeleteOrder, dbDeleteAllOrders, dbCancelOrder, dbRefreshCustomerFinancialState, dbUpdateOrderNotes, dbLoadOrdersForHistoryRange, dbSearchOrdersForHistory, cacheOrdersLocally } from '../services/supabase.js?v=20261224-linked-returns-v1';
+import { ensurePanelCloudData, renderAll } from '../main.js?v=20261224-linked-returns-v1';
+import { openPrintTypeModal, resetInvoiceBuilder, syncInvoiceBusinessDateControl } from './invoice.js?v=20261224-linked-returns-v1';
+import { openHistoryOrderExportModal } from './customers.js?v=20261224-linked-returns-v1';
 import {
   getOrderFinancialBreakdown,
   isOrderIncludedInFinancialSummary,
   calculateHistoryFinancialSummary,
   isSalesReturnActive
-} from '../domain/order-financials.js?v=20261224-nano-orders-v1';
+} from '../domain/order-financials.js?v=20261224-linked-returns-v1';
 import { getOrderDisplayCode } from '../domain/order-display.js';
 import { matchesHistoryOrderStatuses } from '../domain/order-status.js';
-import { currentBusinessDateTimeInputValue, orderDateToDateTimeInputValue, formatOrderBusinessDateTime, orderWeekWindow, getOrderServerTime, currentBusinessDateInputValue } from '../domain/order-business-date.js?v=20261224-nano-orders-v1';
-import { normalizeOrderItemsForEditing, resolveOrderCustomerForEditing } from '../domain/order-edit.js?v=20261224-nano-orders-v1';
-import { getApplicablePriceList, normalizePriceListType, PRICE_LIST_TYPES } from '../domain/pricing.js?v=20261224-nano-orders-v1';
+import { openLinkedOrderReturn } from './linked-order-return.js?v=20261224-linked-returns-v1';
+import { currentBusinessDateTimeInputValue, orderDateToDateTimeInputValue, formatOrderBusinessDateTime, orderWeekWindow, getOrderServerTime, currentBusinessDateInputValue } from '../domain/order-business-date.js?v=20261224-linked-returns-v1';
+import { normalizeOrderItemsForEditing, resolveOrderCustomerForEditing } from '../domain/order-edit.js?v=20261224-linked-returns-v1';
+import { getApplicablePriceList, normalizePriceListType, PRICE_LIST_TYPES } from '../domain/pricing.js?v=20261224-linked-returns-v1';
 
 const selectedHistoryOrderIdsForExport = new Set();
 let historyFilterTimer = null;
@@ -403,6 +404,15 @@ function getHistoryOrderPriceListName(order, lookups) {
   if (orderPriceListId === 'retail') return 'Nhập tay';
   if (orderPriceListId === 'custom') return 'Chiết khấu riêng';
   return orderPriceListId;
+}
+
+function historyReturnButton(order, card = false) {
+  if (!['admin', 'accounting'].includes(state.currentUser?.role)
+    || !['settled', 'partially_returned', 'returned'].includes(order.status)) return '';
+  const action = card ? 'btn btn-sm' : 'history-detail-action';
+  return `<button type="button" class="${action} history-action-return history-return-btn" data-id="${escapeHistoryHtml(order.id)}">
+    <i data-lucide="undo-2"></i> ${order.status === 'returned' ? 'Phiếu trả' : 'Trả hàng'}
+  </button>`;
 }
 
 function getHistoryOrderActionContext(order, lookups) {
@@ -1126,6 +1136,7 @@ export function renderHistoryOrders({ reuseFiltered = false } = {}) {
                         <i data-lucide="edit"></i> Chỉnh sửa
                       </button>
                     ` : ''}
+                    ${historyReturnButton(order)}
                     <button class="history-detail-action history-action-copy history-copy-btn" data-id="${escapeHistoryHtml(orderId)}" type="button">
                       <i data-lucide="copy"></i> Sao chép
                     </button>
@@ -1271,6 +1282,7 @@ export function renderHistoryOrders({ reuseFiltered = false } = {}) {
             </div>
             
             <div class="order-actions" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(75px, 1fr)); gap: 0.35rem;">
+              ${historyReturnButton(order, true)}
               <button class="btn btn-indigo btn-sm flex items-center justify-center gap-1 history-print-btn" data-id="${order.id}">
                 <i data-lucide="printer" style="width: 13px; height: 13px;"></i> In
               </button>
@@ -1424,6 +1436,12 @@ export function renderHistoryOrders({ reuseFiltered = false } = {}) {
       renderHistoryOrders({ reuseFiltered: true });
     };
   }
+
+  document.querySelectorAll('.history-return-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      void openLinkedOrderReturn(btn.dataset.id, () => renderAll());
+    });
+  });
 
   document.querySelectorAll('.history-print-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {

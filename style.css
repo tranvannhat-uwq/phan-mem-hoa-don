@@ -13241,3 +13241,68 @@ body.return-modal-open { overflow: hidden; }
   cursor:pointer;
 }
 .invoice-south-base .item-south-base:focus-visible { outline:2px solid #245add; outline-offset:2px }
+
+/* Returns from the invoice history */
+.history-action-return.history-return-btn { background:#0c7665; color:white; gap:6px }
+.history-return-btn svg { width:15px; height:15px }
+.lr-dialog { width:min(970px,96vw); max-width:96vw; max-height:92dvh; padding:0; margin:auto; color:#172c48; border:1px solid #d3dfef; border-radius:16px; box-shadow:0 24px 90px #0b214840; font-size:.88rem; line-height:1.5; background:white; overflow:hidden }
+.lr-dialog[open] { display:flex; flex-direction:column }
+.lr-dialog::backdrop { background:#13274880; backdrop-filter:blur(3px) }
+.lr-dialog [hidden],.lr-error:empty,.lr-note:empty { display:none!important }
+.lr-dialog header,.lr-dialog footer,.lr-actions,.lr-receipt { display:flex; align-items:center; gap:12px; justify-content:space-between }
+.lr-dialog header,.lr-dialog footer { padding:16px 22px; background:#f6f9ff; flex:none }
+.lr-dialog header { border-bottom:1px solid #d9e4f4 }
+.lr-dialog h2 { font-size:1.14rem; margin:0 0 3px }
+.lr-dialog h3 { font-size:1rem; margin:0 }
+.lr-dialog p { margin:0; overflow-wrap:anywhere }
+.lr-dialog header p,.lr-dialog small { color:#4e637e }
+.lr-dialog header [data-close] { flex:none; border:none; width:34px; height:34px; font-size:24px; color:#405675; border-radius:8px; background:transparent; cursor:pointer }
+.lr-dialog header [data-close]:hover { background:#e4ecf8 }
+.lr-body { padding:18px 22px; overflow:auto; overscroll-behavior:contain; min-height:0 }
+.lr-dialog small { display:block; font-size:.8rem; margin-top:3px; overflow-wrap:anywhere }
+.lr-table { margin:12px 0; border:1px solid #dae4f2; border-radius:10px; overflow:hidden }
+.lr-row { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) 103px 85px 98px 125px; gap:12px; padding:12px; border-top:1px solid #dee7f2; font-variant-numeric:tabular-nums }
+.lr-head { font-weight:650; color:#435a79; background:#eff5ff; border:0; font-size:.8rem; padding-block:9px }
+.lr-selected { background:#f3fbf8 }
+.lr-product { overflow-wrap:anywhere }
+.lr-product b { display:inline-block; color:#1451bf; border-radius:5px; padding:1px 6px; background:#e6efff }
+.lr-dialog .lr-stock { color:#066451; font-weight:600 }
+.lr-dialog .lr-warning { color:#974406 }
+.lr-dialog p.lr-warning { background:#fff6e6; border-radius:8px; padding:10px 12px }
+.lr-row>label span,.lr-unit span,.lr-value span { display:none }
+.lr-value,.lr-head span:last-child { text-align:right }
+.lr-complete { grid-column:span 3; text-align:right; color:#506986 }
+.lr-dialog input.form-control { width:100%; min-width:0; height:39px; font-size:.9rem; padding:8px 10px; border-radius:8px }
+.lr-reason { display:grid; gap:6px; margin:14px 0 8px; font-weight:650 }
+.lr-confirm { display:flex; gap:10px; align-items:center; margin:16px 0 0; font-weight:600; cursor:pointer }
+.lr-confirm input { width:18px; height:18px; accent-color:#1d58cf; flex:none }
+.lr-dialog .lr-note { margin:12px 0 }
+.lr-receipt { padding:12px 0; border-bottom:1px solid #dbe4ef; overflow-wrap:anywhere }
+.lr-receipt>strong,.lr-receipt button { flex:none }
+.lr-receipt summary { cursor:pointer; font-size:.81rem; color:#174ebe; margin-top:4px }
+.lr-receipts { margin-bottom:15px }
+.lr-error { background:#fff1f1; padding:10px 22px; font-weight:600; color:#ae2033 }
+.lr-dialog footer { border-top:1px solid #d9e4f4; justify-content:flex-end; flex-wrap:wrap }
+.lr-dialog [data-summary] { flex:1 1 auto }
+.lr-summary { display:flex; gap:10px 24px; flex-wrap:wrap; font-size:.79rem; color:#4e637e }
+.lr-summary strong { display:block; color:#174ebe; font-size:1rem; font-variant-numeric:tabular-nums }
+.lr-summary div:first-child strong { color:#066451 }
+.lr-dialog .btn { white-space:nowrap; font-size:.86rem; padding:9px 14px; min-height:38px; border-radius:8px }
+.lr-dialog .btn svg { width:16px; height:16px }
+.lr-dialog button:disabled { opacity:.6; cursor:default }
+@media(max-width:800px) {
+  .lr-dialog { max-height:96dvh }
+  .lr-body,.lr-dialog header,.lr-dialog footer,.lr-error { padding:12px 14px }
+  .lr-row { grid-template-columns:minmax(0,1fr) 95px; gap:10px; padding:10px }
+  .lr-head { display:none }
+  .lr-head+.lr-row { border:0 }
+  .lr-row>label span,.lr-unit span,.lr-value span { display:block; font-size:.8rem; color:#4e637e; margin-bottom:4px }
+  .lr-unit { text-align:right }
+  .lr-complete,.lr-value { grid-column:1/-1 }
+  .lr-value { display:flex; justify-content:space-between }
+  .lr-actions { width:100%; justify-content:flex-end; gap:8px }
+  .lr-dialog .btn { font-size:.81rem; padding-inline:10px }
+  .lr-summary { gap:5px 10px; justify-content:space-between; font-size:.73rem }
+  .lr-summary strong { font-size:.86rem }
+  .lr-receipt { flex-wrap:wrap }
+}

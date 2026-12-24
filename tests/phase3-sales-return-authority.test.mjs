@@ -80,8 +80,9 @@ test('return flow has no inventory or production coupling', () => {
   assert.doesNotMatch(migration, forbiddenSql);
 });
 
-test('return management is available on the separate receiving page', () => {
-  assert.doesNotMatch(history, /history-return-(?:btn|cancel-btn|print-btn)|dbRecordSalesReturn|dbCancelSalesReturn/);
+test('independent receiving stays separate from invoice-linked returns', () => {
+  assert.match(history, /openLinkedOrderReturn/);
+  assert.doesNotMatch(history, /dbRecordIndependentReturn|dbRecordSalesReturn|dbCancelSalesReturn/);
   assert.doesNotMatch(markup, /id="sales-return-(?:modal|form)"/);
   assert.match(markup, /id="independent-return-form"/);
   assert.match(receiving, /\['admin', 'accounting'\]\.includes\(state\.currentUser\?\.role\)/);

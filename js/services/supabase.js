@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261224-nano-orders-v1';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261224-linked-returns-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
@@ -8,15 +8,15 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261224-nano-orders-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261224-nano-orders-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261224-linked-returns-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261224-linked-returns-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createEgressMeter } from '../domain/egress-metrics.js';
-import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261224-nano-orders-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261224-nano-orders-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261224-nano-orders-v1';
+import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261224-linked-returns-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261224-linked-returns-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261224-linked-returns-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261224-nano-orders-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261224-linked-returns-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -3647,12 +3647,16 @@ export async function dbFetchCustomers({ includeHistory = false } = {}) {
 // every debt-ledger row. Existing ledger history stays in memory unchanged.
 export async function dbFetchCustomerById(customerId) {
   if (!isCloudActive || !supabaseClient || !customerId) return false;
+  const client = supabaseClient;
+  const user = state.currentUser;
+  const epoch = state.retentionEpoch;
   try {
-    const { data: cust, error } = await supabaseClient
+    const { data: cust, error } = await client
       .from(tableCustomersName)
       .select(CUSTOMER_LIST_COLUMNS)
       .eq('id', customerId)
       .single();
+    if (!isCloudActive || client !== supabaseClient || user !== state.currentUser || epoch !== state.retentionEpoch) return false;
     if (error) throw error;
 
     const existingIndex = (state.customers || []).findIndex(item => String(item.id) === String(customerId));
@@ -3779,6 +3783,9 @@ export function applyCustomerRealtimePayload(payload = {}) {
 
 export async function dbRefreshOrderById(orderId, { isDraft = false, deleted = false } = {}) {
   if (!isCloudActive || !supabaseClient || !orderId) return false;
+  const client = supabaseClient;
+  const user = state.currentUser;
+  const epoch = state.retentionEpoch;
   const removeFromState = () => {
     state.savedOrders = (state.savedOrders || []).filter(order => String(order.id) !== String(orderId));
     cacheOrdersLocally(state.savedOrders);
@@ -3791,11 +3798,12 @@ export async function dbRefreshOrderById(orderId, { isDraft = false, deleted = f
 
   try {
     const tableName = isDraft ? tableDraftOrdersName : tableOrdersName;
-    const { data, error } = await supabaseClient
+    const { data, error } = await client
       .from(tableName)
       .select('*')
       .eq('id', orderId)
       .maybeSingle();
+    if (!isCloudActive || client !== supabaseClient || user !== state.currentUser || epoch !== state.retentionEpoch) return false;
     if (error) throw error;
     if (!data) {
       removeFromState();
@@ -5850,6 +5858,127 @@ export async function dbCancelOrder(orderId, reason) {
     }
   }
   return false;
+}
+
+function linkedReturnSession() {
+  if (!isCloudActive || !supabaseClient) throw new Error('Cần kết nối máy chủ để trả hàng theo đơn.');
+  const client = supabaseClient;
+  const user = state.currentUser;
+  const epoch = state.retentionEpoch;
+  const role = user?.role;
+  if (!['admin', 'accounting'].includes(role)) throw new Error('Chỉ quản trị viên và kế toán được xử lý trả hàng.');
+  return () => {
+    if (!isCloudActive || client !== supabaseClient || user !== state.currentUser || role !== user.role || epoch !== state.retentionEpoch) {
+      throw new Error('Phiên làm việc đã thay đổi. Vui lòng mở lại đơn và kiểm tra lịch sử trả hàng.');
+    }
+  };
+}
+
+function linkedReturnError(error, reading) {
+  const { code, message = '' } = error || {};
+  // A lost response may follow a committed return. Only a confirmed rejection
+  // lets the form discard the original idempotency key when the user retries.
+  const rejected = /^(?:22|23|40|42|P0)[A-Z0-9]{3}$/.test(code || '') || code === 'PGRST202' || error?.success === false;
+  let detail;
+  if (/^(Trả hàng|Kho Miền Nam)\. /.test(message)) detail = message;
+  else if (code === '42501') detail = 'Chỉ quản trị viên và kế toán được xử lý trả hàng.';
+  else if (code === 'PGRST202' || code === '42883') detail = 'Máy chủ chưa cập nhật chức năng trả hàng theo đơn. Vui lòng liên hệ quản trị viên.';
+  else if (code === 'P0002' || /RETENTION_EPOCH_CHANGED/i.test(message)) detail = 'Không còn tìm thấy đơn hoặc phiếu trả. Vui lòng tải lại lịch sử đơn.';
+  else if (/returned quantity exceeds/i.test(message)) detail = 'Số lượng trả vượt quá số lượng còn lại. Hãy mở lại đơn để kiểm tra.';
+  else if (/deduction percentage/i.test(message)) detail = 'Khấu trừ phải từ 0 đến 100%.';
+  else if (/reason of at least 3/i.test(message)) detail = 'Vui lòng nhập lý do ít nhất 3 ký tự.';
+  else if (/appear only once|returned order item|positive quantity/i.test(message)) detail = 'Chọn ít nhất một dòng hàng, nhập số lượng dương và không chọn trùng dòng.';
+  else if (/idempotency key/i.test(message)) detail = 'Mã yêu cầu không hợp lệ hoặc đã được sử dụng. Hãy kiểm tra các phiếu đã lập và mở lại đơn.';
+  else if (/only settled|only a completed/i.test(message)) detail = 'Trạng thái đơn hoặc phiếu trả đã thay đổi. Vui lòng mở lại đơn.';
+  else if (/guest order/i.test(message)) detail = 'Đơn phải có khách hàng để giảm công nợ.';
+  else if (/legacy return|inconsistent|return debt ledger|return value exceeds/i.test(message)) detail = 'Phiếu trả cũ hoặc công nợ không khớp với đơn. Vui lòng đối soát trước khi tiếp tục.';
+  else if (reading) detail = 'Không tải được chi tiết trả hàng. Vui lòng kiểm tra kết nối và mở lại đơn.';
+  else if (rejected) detail = 'Máy chủ từ chối thao tác trả hàng. Vui lòng tải lại đơn và kiểm tra các phiếu đã lập.';
+  else detail = 'Chưa xác nhận được kết quả. Vui lòng kiểm tra lịch sử trả hàng trước khi thử lại.';
+  return Object.assign(new Error(detail), { rejected });
+}
+
+async function linkedReturnRpc(name, args) {
+  const checkSession = linkedReturnSession();
+  const reading = name === 'rpc_linked_return_context';
+  let result;
+  try {
+    result = await supabaseClient.rpc(name, args);
+  } catch (error) {
+    throw linkedReturnError(error, reading);
+  }
+  checkSession();
+  if (result?.error || !result?.data || result.data.success === false) {
+    throw linkedReturnError(result?.error || result?.data, reading);
+  }
+  return result.data;
+}
+
+export async function dbGetLinkedReturnContext(orderId) {
+  const data = await linkedReturnRpc('rpc_linked_return_context', { p_order_id: orderId });
+  if (data.id !== orderId || !data.revision || !Array.isArray(data.items) || !Array.isArray(data.returns)
+      || data.returns.some(row => !row?.id || (row.saleId || row.orderId) !== orderId)) {
+    throw new Error('Chi tiết trả hàng không khớp với đơn. Vui lòng tải lại lịch sử đơn.');
+  }
+  return data;
+}
+
+export async function dbSubmitLinkedReturn({ orderId, revision, expectedTotal, idempotencyKey, reason, items }) {
+  const data = await linkedReturnRpc('rpc_submit_linked_return', {
+    p_input: {
+      orderId, revision, expectedTotal, idempotencyKey, reason: String(reason || '').trim(), paymentMethod: 'cash',
+      items: items.map(({ saleItemId, quantity, deductionPercent }) => ({
+        saleItemId, quantity: Number(quantity), deductionPercent: Number(deductionPercent ?? 0)
+      }))
+    }
+  });
+  if (data.success !== true || !data.return_id || data.order_id !== orderId || data.status !== 'completed') {
+    throw linkedReturnError(null, false);
+  }
+  return data;
+}
+
+export async function dbVoidLinkedReturn(returnId, reason) {
+  const data = await linkedReturnRpc('rpc_cancel_sales_return', { p_return_id: returnId, p_reason: String(reason || '').trim() });
+  if (data.success !== true || data.return_id !== returnId || data.status !== 'cancelled') throw linkedReturnError(null, false);
+  return data;
+}
+
+// Keep a refresh failure separate from the committed write. Replace just this
+// order's returns (including voids), preserving independent and other returns.
+export async function dbRefreshLinkedReturnState(orderId, customerId) {
+  const checkSession = linkedReturnSession();
+  if (customerId && Array.isArray(state.customers) && !state.customers.some(customer => customer.id === customerId)) {
+    await dbFetchCustomerById(customerId);
+    checkSession();
+  }
+  const [order, context, customer] = await Promise.all([
+    dbRefreshOrderById(orderId), dbGetLinkedReturnContext(orderId),
+    customerId ? dbRefreshCustomerFinancialState(customerId, { includeHistory: true }) : null
+  ]);
+  checkSession();
+  if (order?.id !== orderId || context.customerId !== order.customerId || context.status !== order.status
+      || Number(context.returnedAmount) !== order.returnedAmount) {
+    throw new Error('Đơn hàng đã thay đổi hoặc chưa tải được. Vui lòng tải lại lịch sử đơn.');
+  }
+  const returns = context.returns.map(row => {
+    const creator = (state.users || []).find(user =>
+      String(user.authUserId || user.auth_user_id || user.id) === String(row.createdBy));
+    return {
+      ...row, sourceKind: 'order', saleId: orderId, orderId,
+      customerName: context.customerName || order.customerName || '',
+      creatorName: creator?.displayName || row.createdBy || '',
+      returnDate: row.returnDate || row.createdAt
+    };
+  });
+  state.salesReturns = (state.salesReturns || [])
+    .filter(row => (row.saleId || row.orderId || row.sale_id || row.order_id) !== orderId)
+    .concat(returns).sort((a, b) => new Date(b.returnDate) - new Date(a.returnDate));
+  saveSalesReturns(state.salesReturns);
+  if (customerId !== context.customerId || (customerId && customer?.id !== customerId)) {
+    throw new Error('Chưa cập nhật được công nợ. Vui lòng tải lại lịch sử khách hàng.');
+  }
+  return { order, returns, customer };
 }
 
 export async function dbRecordSalesReturn(ret, items) {

@@ -1,10 +1,10 @@
-import { setupInputPicker } from './input-picker.js?v=20261224-nano-orders-v1';
+import { setupInputPicker } from './input-picker.js?v=20261224-linked-returns-v1';
 import { state } from '../state.js';
 import { safeCreateIcons, showToast } from '../utils.js';
-import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261224-nano-orders-v1';
-import { southAccess, readSouth, saveSouth } from '../services/south-inventory.js?v=20261224-nano-orders-v1';
-import { southCatalog, southPages, southPreview } from '../domain/south-statement.js?v=20261224-nano-orders-v1';
-import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261224-nano-orders-v1';
+import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261224-linked-returns-v1';
+import { southAccess, readSouth, saveSouth } from '../services/south-inventory.js?v=20261224-linked-returns-v1';
+import { southCatalog, southPages, southPreview } from '../domain/south-statement.js?v=20261224-linked-returns-v1';
+import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261224-linked-returns-v1';
 
 const kinds = {receipt:'Nhập kho', issue:'Xuất kho', count:'Kiểm kê', opening:'Tồn ban đầu'};
 const help = {

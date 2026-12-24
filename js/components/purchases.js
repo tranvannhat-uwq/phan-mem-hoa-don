@@ -7,8 +7,8 @@ import {
   dbEditPurchase,
   dbGetPurchaseForEdit,
   dbRecordSupplierPayment
-} from '../services/supabase.js?v=20261224-nano-orders-v1';
-import { bomGateway } from '../services/bom.js?v=20261224-nano-orders-v1';
+} from '../services/supabase.js?v=20261224-linked-returns-v1';
+import { bomGateway } from '../services/bom.js?v=20261224-linked-returns-v1';
 
 let pendingPurchaseKey = '';
 let purchaseItemRowSequence = 0;
