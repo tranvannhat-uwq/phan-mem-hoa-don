@@ -1,5 +1,5 @@
 import { state } from '../state.js';
-import { dbRetentionReviewOrders, getRetentionSessionScope } from '../services/supabase.js?v=20261224-south-v1';
+import { dbRetentionReviewOrders, getRetentionSessionScope } from '../services/supabase.js?v=20261224-nano-orders-v1';
 import { getOrderDisplayCode } from '../domain/order-display.js';
 
 const el = id => document.getElementById(`retention-review-${id}`);

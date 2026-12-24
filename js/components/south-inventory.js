@@ -1,10 +1,10 @@
-import { setupInputPicker } from './input-picker.js?v=20261224-south-v1';
+import { setupInputPicker } from './input-picker.js?v=20261224-nano-orders-v1';
 import { state } from '../state.js';
 import { safeCreateIcons, showToast } from '../utils.js';
-import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261224-south-v1';
-import { southAccess, readSouth, saveSouth } from '../services/south-inventory.js?v=20261224-south-v1';
-import { southCatalog, southPages, southPreview } from '../domain/south-statement.js?v=20261224-south-v1';
-import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261224-south-v1';
+import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261224-nano-orders-v1';
+import { southAccess, readSouth, saveSouth } from '../services/south-inventory.js?v=20261224-nano-orders-v1';
+import { southCatalog, southPages, southPreview } from '../domain/south-statement.js?v=20261224-nano-orders-v1';
+import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261224-nano-orders-v1';
 
 const kinds = {receipt:'Nhập kho', issue:'Xuất kho', count:'Kiểm kê', opening:'Tồn ban đầu'};
 const help = {
@@ -38,7 +38,7 @@ function reportTotal(rows, total) {
   return `<tfoot><tr><td colspan="2">${label}</td>${cells.join('')}</tr></tfoot>`;
 }
 const time = new Intl.DateTimeFormat('vi-VN', {dateStyle:'short', timeStyle:'short', timeZone:'Asia/Ho_Chi_Minh'});
-const amount = (n, signed=false) => `<td class="mn-n ${signed ? (n < 0 ? 'mn-minus' : 'mn-plus') : ''}">${signed && n>0 ? '+' : ''}${kg(n)}</td>`;
+const amount = (n, signed=false) => `<td class="mn-n ${n < 0 ? 'mn-minus' : signed ? 'mn-plus' : ''}">${signed && n>0 ? '+' : ''}${kg(n)}</td>`;
 const header = cells => `<thead><tr>${cells.map(label=>`<th>${label}</th>`).join('')}</tr></thead>`;
 const textError = error => error instanceof Error && /[^\x00-\x7F]/.test(error.message)
   ? error.message : 'Chưa thể xử lý. Hãy kiểm tra kết nối rồi thử lại.';
@@ -71,7 +71,7 @@ function mount(root) {
   root.innerHTML = `
     <div class="mn-card">
       <div class="mn-bar mn-intro">
-        <div class="mn-title">${icon('warehouse')}<div><h2>Kho Miền Nam</h2><p>Quản lý riêng theo kg, độc lập với Kho Thái Nguyên.</p></div></div>
+        <div class="mn-title">${icon('warehouse')}<div><h2>Kho Miền Nam</h2><p>Đơn NANO10 MN tự trừ theo quy cách của kho. Không xuất lại bằng tay cho cùng đơn.</p></div></div>
         <div class="mn-actions">
           ${button('excel','Nhập Excel','file-spreadsheet')}
           ${button('count','Kiểm kê','clipboard-check')}
@@ -115,7 +115,7 @@ function mount(root) {
     if (mode === 'catalog') return `<tr>${product}<td>${esc(r.unit)}</td>${amount(r.factor)}<td>${esc(r.groupCode)}<small>${esc(r.groupName)}</small></td>${quick(i)}</tr>`;
     if (mode === 'report') return `<tr>${product}${[r.opening,r.receipts,r.issues,r.adjustment,r.closing].map((n,j)=>amount(n,j===3)).join('')}</tr>`;
     return `<tr><td>${time.format(new Date(r.createdAt))}<small title="${esc(r.documentId)}">#${esc(r.documentId.slice(0,8))}</small></td>
-      <td><strong>${kinds[r.kind]}</strong><small>${r.source==='excel'?'Excel':'Trực tiếp'}</small></td>
+      <td><strong>${kinds[r.kind]}</strong><small>${r.source==='order'?'Theo đơn hàng':r.source==='excel'?'Excel':'Trực tiếp'}</small></td>
       <td>${esc(r.code)} — ${esc(r.name)}${(r.packs||[]).map(p=>packDetail(r.code,p)).join('')}</td>
       ${amount(r.before)}${amount(r.delta,true)}${amount(r.after)}
       <td>${esc(r.actor)}<small>${esc(r.note)}</small></td></tr>`;
@@ -126,6 +126,7 @@ function mount(root) {
     clearError();
     root.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===mode));
     $('.mn-dates').hidden = !['history','report'].includes(mode);
+    $('.mn-search input').placeholder = mode==='history' ? 'Tìm mã đơn, mã hàng hoặc tên hàng' : 'Tìm mã hoặc tên hàng';
     $('.mn-report-note').hidden = $('[data-do="export"]').hidden = mode !== 'report';
     $('[data-do="export"]').disabled = true;
     $('.mn-scroll').innerHTML = '<p class="mn-empty">Đang tải dữ liệu kho…</p>';
@@ -135,9 +136,9 @@ function mount(root) {
       if (!active() || request !== id) return;
       if (page && !data.rows.length) { page=0; return load(); }
       if (data.summary) {
-        const {products,variants,totalKg,outOfStock} = data.summary;
-        $('.mn-stats').innerHTML = [['Tổng tồn hiện tại',kg(totalKg)+' kg'],['Nhóm hàng',kg(products)],['Mã quy cách',kg(variants)],['Nhóm hết hàng',kg(outOfStock)]]
-          .map(([label,num])=>`<div><span>${label}</span><strong>${num}</strong></div>`).join('');
+        const {products,variants,totalKg,outOfStock,negativeGroups=0} = data.summary;
+        $('.mn-stats').innerHTML = [['Tổng tồn hiện tại',kg(totalKg)+' kg',totalKg<0],['Nhóm hàng',kg(products)],['Mã quy cách',kg(variants)],['Hết hàng / Tồn âm',kg(outOfStock)+' / '+kg(negativeGroups),negativeGroups>0]]
+          .map(([label,num,warning])=>`<div><span>${label}</span><strong class="${warning?'mn-minus':''}">${num}</strong></div>`).join('');
       }
       rows = data.rows;
       $('.mn-scroll').innerHTML = rows.length

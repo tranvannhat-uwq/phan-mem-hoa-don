@@ -1,20 +1,21 @@
-import { customerSaveIssue, showCustomerNotice } from './customer-notice.js?v=20261224-south-v1';
+import { customerSaveIssue, showCustomerNotice } from './customer-notice.js?v=20261224-nano-orders-v1';
 import { state } from '../state.js';
 import { showToast, formatCurrency, formatNumber, formatPhoneNumber, safeCreateIcons, getColorPercentFromCode, calculateColorMarkedUpPrice, isSameUser, getProvinceNameByCode, PROVINCES, makeSelectSearchable, docSoTienBangChu, getUserCompanyId, getRevenueAttributes, getBrandById, getBrandName, getCompanyName, getCustomerName, getUserById, getUserDisplayName, getPricelistName } from '../utils.js';
-import { dbSaveOrder, dbCreateQuickCustomer, dbFindCustomersByPhone, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261224-south-v1';
-import { renderAll, switchTab } from '../main.js?v=20261224-south-v1';
-import { populatePricelistsDropdowns } from './pricelists.js?v=20261224-south-v1';
-import { generateUniqueCustomerCode } from './customers.js?v=20261224-south-v1';
-import { addCashbookTransaction } from './so_quy.js?v=20261224-south-v1';
-import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261224-south-v1';
+import { dbSaveOrder, dbCreateQuickCustomer, dbFindCustomersByPhone, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261224-nano-orders-v1';
+import { renderAll, switchTab } from '../main.js?v=20261224-nano-orders-v1';
+import { populatePricelistsDropdowns } from './pricelists.js?v=20261224-nano-orders-v1';
+import { generateUniqueCustomerCode } from './customers.js?v=20261224-nano-orders-v1';
+import { addCashbookTransaction } from './so_quy.js?v=20261224-nano-orders-v1';
+import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261224-nano-orders-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
-import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261224-south-v1';
-import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261224-south-v1';
-import { chargeCustomerDebt, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261224-south-v1';
+import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261224-nano-orders-v1';
+import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261224-nano-orders-v1';
+import { chargeCustomerDebt, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261224-nano-orders-v1';
 import { getOrderDisplayCode } from '../domain/order-display.js';
-import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime, formatOrderBusinessDateTime } from '../domain/order-business-date.js?v=20261224-south-v1';
-import { reorderOrderItems } from '../domain/order-edit.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261224-south-v1';
+import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime, formatOrderBusinessDateTime } from '../domain/order-business-date.js?v=20261224-nano-orders-v1';
+import { reorderOrderItems } from '../domain/order-edit.js?v=20261224-nano-orders-v1';
+import { inferSouthBase, southOrderBase } from '../domain/south-order-base.js?v=20261224-nano-orders-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261224-nano-orders-v1';
 
 let currentOrderToPrint = null;
 let printRequest = 0;
@@ -804,6 +805,17 @@ export function applyActivePriceListToInvoice() {
   renderInvoiceTable();
 }
 
+function southBaseControl(item, index, isReadOnly) {
+  const base = southOrderBase(item);
+  if (!base || (isReadOnly && !item.southBase)) return '';
+  return `<label class="invoice-south-base" title="Bây trừ tồn Kho Miền Nam. Khi đổi mã màu, kiểm tra lại bây trước khi chốt đơn.">
+    Bây kho
+    <select class="item-south-base" aria-label="Bây Kho Miền Nam dòng ${index + 1}" ${isReadOnly ? 'disabled' : ''}>
+      ${['P', 'T', 'D', 'A'].map(value => `<option value="${value}"${base === value ? ' selected' : ''}>${value}</option>`).join('')}
+    </select>
+  </label>`;
+}
+
 export function renderInvoiceTable() {
   if (isCloudActive) void refreshInvoiceServerClock().catch(() => {});
   const tableBody = document.getElementById('invoice-items-body');
@@ -873,8 +885,9 @@ export function renderInvoiceTable() {
         <td>
           <div class="flex flex-col gap-1">
             <span style="font-weight: 500; font-size: 0.85rem;">${productName}</span>
-            <div class="flex gap-2 items-center" style="margin-top: 2px;">
+            <div class="flex gap-2 items-center" style="margin-top: 2px; flex-wrap: wrap;">
               <span class="suggestion-brand-badge" style="font-size: 0.65rem; padding: 1px 6px; border-radius: 4px; background: rgba(34, 197, 94, 0.1); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.2);">${item.brand}</span>
+              ${southBaseControl(item, index, isReadOnly)}
             </div>
           </div>
         </td>
@@ -938,6 +951,19 @@ export function renderInvoiceTable() {
   };
 
   // Gán sự kiện cho các ô nhập liệu trong bảng
+  tableBody.querySelectorAll('.item-south-base').forEach(select => {
+    const row = select.closest('tr');
+    const item = state.invoiceItems[Number(row.dataset.index)];
+    const color = row.querySelector('.item-color-code');
+    select.addEventListener('change', () => { item.southBase = select.value; });
+    const syncBase = () => {
+      select.value = inferSouthBase(color.value);
+      item.southBase = select.value;
+    };
+    color.addEventListener('input', syncBase);
+    color.addEventListener('change', syncBase);
+  });
+
   document.querySelectorAll('.item-color-code').forEach(input => {
     input.addEventListener('change', (e) => {
       const row = e.target.closest('tr');
@@ -1440,6 +1466,7 @@ export function compileActiveOrder(customerOverride = null) {
 
   // Đóng gói các dòng hoá đơn để lưu cùng với thuộc tính doanh thu Multi-Company
   const itemsToSave = state.invoiceItems.map(item => {
+    const southBase = southOrderBase(item);
     const productBrand = item.brand || (item.product && item.product.brand) || 'Nano10*';
     const revAttrs = getRevenueAttributes(productBrand, agencyBrand, companyId, state.brands);
     const variantSnapshot = buildVariantSnapshot(item.product);
@@ -1475,6 +1502,7 @@ export function compileActiveOrder(customerOverride = null) {
         .join(' '),
       specificationSnapshot: snapshot.specificationSnapshot,
       colorCode: item.colorCode || '',
+      ...(southBase ? { southBase } : {}),
       colorPercent: item.colorPercent || 0,
       quantity: item.quantity,
       discountPercent: item.discountPercent,
@@ -1783,6 +1811,10 @@ export async function saveActiveOrder(status = 'settled') {
       return persistedOrderAfterCommit;
     }
     console.error("Lỗi khi lưu đơn hàng:", error);
+    if (/^Kho Miền Nam\b/i.test(error.message || '')) {
+      void showCustomerNotice({ title: 'Chưa thể lưu đơn hàng', message: error.message });
+      return null;
+    }
     showToast('Có lỗi xảy ra khi lưu đơn hàng: ' + (error.message || 'Lỗi hệ thống'), 'danger');
     return null;
   } finally {

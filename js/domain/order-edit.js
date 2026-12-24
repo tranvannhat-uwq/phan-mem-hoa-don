@@ -66,6 +66,7 @@ export function normalizeOrderItemForEditing(item = {}, products = [], index = 0
     packageWeight: item.weightOrVolume ?? item.packageWeight ?? product.packageWeight ?? '',
     unitName: item.unitName || item.packageWeightUnit || product.packageWeightUnit || '',
     colorCode: item.colorCode || '',
+    ...(/^[PTDA]$/.test(item.southBase) ? { southBase: item.southBase } : {}),
     colorPercent: finiteNumber(item.colorPercent, 0),
     quantity: finiteNumber(item.quantity, 1),
     discountPercent: finiteNumber(item.discountPercent, 0),

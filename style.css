@@ -13220,3 +13220,24 @@ body.return-modal-open { overflow: hidden; }
   .mn-table td,.mn-table th { padding:10px }
   .mn-card .btn,.mn-dialog .btn { padding:8px 10px; font-size:.8rem }
 }
+
+.invoice-items-table .invoice-south-base {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  margin:0;
+  color:#315684;
+  font-size:.75rem;
+  white-space:nowrap;
+}
+.invoice-south-base .item-south-base {
+  width:48px;
+  min-height:28px;
+  border:1px solid #bbcee8;
+  border-radius:6px;
+  background:#f3f7ff;
+  color:#163f80;
+  font-weight:650;
+  cursor:pointer;
+}
+.invoice-south-base .item-south-base:focus-visible { outline:2px solid #245add; outline-offset:2px }

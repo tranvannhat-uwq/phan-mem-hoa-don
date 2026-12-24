@@ -37,7 +37,7 @@ export function southPreview(items, catalog, kind) {
     const before = scale(expectedQuantity ?? 0);
     const after = kind === 'count' ? quantity : before + (kind === 'issue' ? -quantity : quantity);
     if (!Number.isSafeInteger(after)) throw new Error(`Số lượng mã ${code} vượt giới hạn cho phép.`);
-    if (after < 0) throw new Error(`Nhóm ${name} chỉ còn ${expectedQuantity} kg. Số lượng xuất sau quy đổi là ${quantity / 10000} kg.`);
+    if (kind === 'issue' && after < 0) throw new Error(`Nhóm ${name} chỉ còn ${expectedQuantity} kg. Số lượng xuất sau quy đổi là ${quantity / 10000} kg.`);
     const packed = [...packs].some(([key]) => key !== code);
     return { code, name, unit: 'kg', expectedQuantity, quantity: quantity / 10000,
       ...(packed ? { packs: [...packs].map(([key, value]) => ({code: key, quantity: value / 10000})) } : {}),

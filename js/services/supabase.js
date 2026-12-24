@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261224-south-v1';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261224-nano-orders-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
@@ -8,15 +8,15 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261224-south-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261224-south-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261224-nano-orders-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261224-nano-orders-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createEgressMeter } from '../domain/egress-metrics.js';
-import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261224-south-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261224-south-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261224-south-v1';
+import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261224-nano-orders-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261224-nano-orders-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261224-nano-orders-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261224-south-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261224-nano-orders-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -5378,6 +5378,7 @@ function buildOrderCommand(order) {
         : (item.priceListId || order.pricelistId || null),
       productId: item.productId || item.variantId,
       colorCode: item.colorCode || '',
+      ...(item.southBase ? { southBase: item.southBase } : {}),
       colorPercent: Number(item.colorPercent || 0),
       notes: item.notes || ''
     }))
@@ -5497,6 +5498,7 @@ export async function dbConfirmOrder(order) {
             : (item.priceListId || order.pricelistId || null),
           productId: item.productId || item.variantId,
           colorCode: item.colorCode || '',
+          ...(item.southBase ? { southBase: item.southBase } : {}),
           colorPercent: Number(item.colorPercent || 0),
           notes: item.notes || ''
         }))
@@ -5518,6 +5520,7 @@ export async function dbConfirmOrder(order) {
         return recovered;
       }
       const message = String(err.message || 'Transaction thất bại');
+      if (/^Kho Miền Nam\b/i.test(message)) throw new Error(message);
       if (/Order date cannot be in the future/i.test(message)) {
         throw new Error('Không thể chốt đơn: Ngày lên đơn không được lớn hơn ngày hiện tại.');
       }
@@ -5561,6 +5564,7 @@ export async function dbAmendOrder(originalOrderId, order, reason) {
   } catch (err) {
     console.error('RPC amend order error:', err);
     const message = String(err?.message || 'Transaction thất bại');
+    if (/^Kho Miền Nam\b/i.test(message)) throw new Error(message);
     const missingRpc = err?.code === 'PGRST202' || message.includes('rpc_amend_order');
     if (/Customer debt chain mismatch|Customer debt ledger row .* internally inconsistent/i.test(message)) {
       throw new Error('Không thể sửa đơn đã chốt: Công nợ khách đang lệch với lịch sử giao dịch. Hãy đối soát/điều chỉnh công nợ trước khi thử lại.');
