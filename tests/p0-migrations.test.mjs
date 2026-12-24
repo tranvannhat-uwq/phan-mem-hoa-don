@@ -152,7 +152,8 @@ const migrationNames = [
   '0143_retire_external_inventory_sync.sql',
   '0144_purchase_inventory_product_catalog.sql',
   '0145_order_server_time.sql',
-  '0146_customer_debt_statement.sql'
+  '0146_customer_debt_statement.sql',
+  '0147_south_inventory.sql'
 ];
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const standaloneWarehouseMigrations = new Set(['0085', '0086', '0087']);

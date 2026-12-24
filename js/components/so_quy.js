@@ -1,10 +1,10 @@
 import { state } from '../state.js';
 import { showToast, formatCurrency, safeCreateIcons, formatDateTime, makeSelectSearchable } from '../utils.js';
-import { renderAll } from '../main.js?v=20261221-invoice-debt-v1';
-import { dbSaveCashbookTransaction, dbSaveStartingBalances, dbRecordCustomerPayment, dbCancelCashbookEntry, dbSetCashbookStarred, dbAmendCashbookTransaction, dbReconcileLegacyCustomerReceipt, dbReconcileSupplierCashbookPayment, dbRefreshCustomerFinancialState, dbFetchCashbookTransactionById, dbLoadCashbookForRange, upsertCashbookTransactionSnapshot, cacheCustomersLocally } from '../services/supabase.js?v=20261221-invoice-debt-v1';
-import { getCanonicalCashbookId, getCashbookDisplayCode, isEffectiveCashbookTransaction, isCustomerDebtReceipt, purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261221-invoice-debt-v1';
-import { setupInputPicker } from './input-picker.js?v=20261221-invoice-debt-v1';
-import { isCloudActive, readCashbookRows, cacheCashbookRows, applyStartingBalanceRealtimePayload } from '../services/supabase.js?v=20261221-invoice-debt-v1';
+import { renderAll } from '../main.js?v=20261224-south-v1';
+import { dbSaveCashbookTransaction, dbSaveStartingBalances, dbRecordCustomerPayment, dbCancelCashbookEntry, dbSetCashbookStarred, dbAmendCashbookTransaction, dbReconcileLegacyCustomerReceipt, dbReconcileSupplierCashbookPayment, dbRefreshCustomerFinancialState, dbFetchCashbookTransactionById, dbLoadCashbookForRange, upsertCashbookTransactionSnapshot, cacheCustomersLocally } from '../services/supabase.js?v=20261224-south-v1';
+import { getCanonicalCashbookId, getCashbookDisplayCode, isEffectiveCashbookTransaction, isCustomerDebtReceipt, purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261224-south-v1';
+import { setupInputPicker } from './input-picker.js?v=20261224-south-v1';
+import { isCloudActive, readCashbookRows, cacheCashbookRows, applyStartingBalanceRealtimePayload } from '../services/supabase.js?v=20261224-south-v1';
 
 // Seed transactions (empty to start clean)
 const seedTransactions = [];

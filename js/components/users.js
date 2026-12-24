@@ -1,23 +1,24 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { createListPagination } from './list-pagination.js?v=20261221-invoice-debt-v1';
+import { createListPagination } from './list-pagination.js?v=20261224-south-v1';
 import { showToast, safeCreateIcons, isSameUser, getCompanyNameById, makeSelectSearchable } from '../utils.js';
-import { dbSaveUser, dbDeleteUser, isCloudActive, supabaseClient, fetchCloudData, clearSupabaseAuthStorage, getMaintenanceStatus, resetSupabaseEgressMetrics, resetAuthenticatedBusinessState } from '../services/supabase.js?v=20261221-invoice-debt-v1';
-import { startRealtimeSync, stopRealtimeSync, resetRealtimeEventMetrics } from '../services/realtime.js?v=20261221-invoice-debt-v1';
-import { renderAll, switchTab } from '../main.js?v=20261221-invoice-debt-v1';
-import { populateManagedByDropdown } from './customers.js?v=20261221-invoice-debt-v1';
+import { dbSaveUser, dbDeleteUser, isCloudActive, supabaseClient, fetchCloudData, clearSupabaseAuthStorage, getMaintenanceStatus, resetSupabaseEgressMetrics, resetAuthenticatedBusinessState } from '../services/supabase.js?v=20261224-south-v1';
+import { startRealtimeSync, stopRealtimeSync, resetRealtimeEventMetrics } from '../services/realtime.js?v=20261224-south-v1';
+import { renderAll, switchTab } from '../main.js?v=20261224-south-v1';
+import { populateManagedByDropdown } from './customers.js?v=20261224-south-v1';
 import {
   LOGIN_ERROR,
   classifySupabaseError,
   loginErrorMessage,
   validateProfileRows
 } from '../domain/auth-profile.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261221-invoice-debt-v1';
-import { resetInventoryPanel } from './inventory.js?v=20261221-invoice-debt-v1';
-import { resetInvoiceBuilder, resetInvoiceLookupSession } from './invoice.js?v=20261221-invoice-debt-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261224-south-v1';
+import { resetSouthInventory } from './south-inventory.js?v=20261224-south-v1';
+import { resetInventoryPanel } from './inventory.js?v=20261224-south-v1';
+import { resetInvoiceBuilder, resetInvoiceLookupSession } from './invoice.js?v=20261224-south-v1';
 import {canViewDashboard} from '../domain/dashboard-access.js';
-import {clearDashboardView} from './dashboard.js?v=20261221-invoice-debt-v1';
-import {resetSystemStatus} from './system-status.js?v=20261221-invoice-debt-v1';
+import {clearDashboardView} from './dashboard.js?v=20261224-south-v1';
+import {resetSystemStatus} from './system-status.js?v=20261224-south-v1';
 
 const usersPager = createListPagination('users-pagination');
 
@@ -606,6 +607,7 @@ export function clearAuthenticatedSessionState() {
   state.priceListItems = [];
   state.allPriceListItems = [];
   state.pricingSnapshotActorId = '';
+  resetSouthInventory();
   state.pricingSnapshotRole = '';
   state.pricingSnapshotSource = '';
   state.pricingSnapshotComplete = false;
@@ -737,6 +739,7 @@ export async function handleLogin(e) {
     }
     resetAuthenticatedBusinessState();
     resetInventoryPanel();
+    resetSouthInventory();
     resetInvoiceLookupSession();
     resetInvoiceBuilder();
     resetRealtimeEventMetrics();
@@ -857,6 +860,7 @@ export function applyUserPermissions(user) {
       allowed = target !== 'settings-panel' && target !== 'users-panel';
     }
     if (target === 'system-status-panel') allowed = role === 'admin';
+    if (target === 'south-inventory-panel') allowed = role === 'admin' || role === 'accounting';
     if (target === 'independent-returns-panel') allowed = role === 'admin' || role === 'accounting';
     if (target === 'dashboard-panel') allowed = canViewDashboard(user);
     navItem.style.removeProperty('display');
