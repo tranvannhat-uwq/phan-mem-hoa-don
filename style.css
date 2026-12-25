@@ -12067,6 +12067,11 @@ body.mobile-nav-open {
 .system-status-header { display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-bottom:1.5rem; }
 .system-status-header h2 { font-size:1.35rem; margin:0 0 .4rem; }
 .system-status-header p,.system-status-footer { color:var(--text-secondary); font-size:.88rem; line-height:1.6; }
+.session-usage {margin-top:1.4rem;max-width:54rem}
+.session-usage p {color:var(--text-secondary);font-size:.88rem;line-height:1.6}
+.session-usage ol {padding:0;margin:1rem 0}
+.session-usage li {display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;padding:.65rem 0;border-top:1px solid var(--border-color);font-size:.9rem;overflow-wrap:anywhere}
+.session-usage strong {font-variant-numeric:tabular-nums}
 .system-status-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; }
 .system-status-cards article { display:flex; flex-direction:column; gap:.8rem; padding:1.5rem; border:1px solid var(--border-color); border-radius:14px; background:var(--bg-panel,#fff); box-shadow:0 4px 18px #18344c06; }
 .system-status-cards span { color:var(--text-secondary); font-weight:600; }

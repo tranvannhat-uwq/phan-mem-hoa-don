@@ -157,7 +157,8 @@ const migrationNames = [
   '0148_nano10_south_routing.sql',
   '0149_south_inventory_orders.sql',
   '0150_linked_order_returns.sql',
-  '0151_south_inventory_view_access.sql'
+  '0151_south_inventory_view_access.sql',
+  '0152_conditional_lists.sql'
 ];
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const standaloneWarehouseMigrations = new Set(['0085', '0086', '0087']);

@@ -99,6 +99,7 @@ function maintenanceHarness() {
   const api = loadComponent('js/components/users.js', {
     state, document, window, createListPagination, Date: ClockDate, ...timers,
     resetSupabaseEgressMetrics() {},
+    resetSystemStatus() {}, clearDashboardView() {}, resetSouthInventory() {},
     getMaintenanceStatus: () => { calls.status++; return results.shift() || Promise.resolve({ enabled: false }); },
     stopRealtimeSync: () => { calls.realtimeStop++; return stopResult || Promise.resolve(); },
     supabaseClient: { auth: { signOut: async () => { calls.signOut++; } } },

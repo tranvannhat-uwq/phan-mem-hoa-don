@@ -2,6 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createEgressMeter, supabaseMetricRoute } from '../js/domain/egress-metrics.js';
 
+test('conditional lists report only the allowlisted domain, never the search text or validator', async () => {
+  const meter = createEgressMeter({fetchImpl: async () => new Response('[]')});
+  for (const kind of ['orders','customers','private-name']) {
+    await meter.fetch('https://example.test/rest/v1/rpc/rpc_list_delta', {
+      method:'POST',body:JSON.stringify({p_kind:kind,p_search:'private-query',p_known:['private-token']})
+    });
+  }
+  await meter.flush();
+  const snap=meter.snapshot();
+  assert.deepEqual(snap.routes.map(r=>r.endpoint).sort(), ['/rest/v1/customers','/rest/v1/order_search','/rest/v1/rpc/rpc_list_delta']);
+  assert.doesNotMatch(JSON.stringify(snap),/private-/);
+});
+
 test('groups Supabase paths without retaining query values, IDs or object keys', () => {
   assert.equal(supabaseMetricRoute('https://project.supabase.co/rest/v1/orders?select=*&customer_email=private@example.com'), '/rest/v1/orders');
   assert.equal(supabaseMetricRoute('https://project.supabase.co/rest/v1/rpc/rpc_get_cashbook_window?token=secret'), '/rest/v1/rpc/rpc_get_cashbook_window');

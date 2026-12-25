@@ -41,6 +41,24 @@ test('order command delegates automatic timestamps to the database and preserves
   assert.equal(context.buildOrderCommand({ date: '2026-12-15T10:30:00+07:00', useServerTime: false }).date, '2026-12-15T10:30:00+07:00');
 });
 
+test('simultaneous clock paints share a read but a forced save always uses a fresh server response', async () => {
+  const {context} = clockHarness('2040-01-01T00:00:00Z');
+  const pending = [];
+  Object.assign(context, {isCloudActive:true, getRetentionSessionScope:()=> 'user',
+    supabaseClient:{rpc:()=>new Promise(resolve=>pending.push(resolve))}});
+  vm.runInContext(service.slice(service.indexOf('let orderClockScope ='),service.indexOf('// Counts only')).replace('export async function','async function'),context);
+  const first = context.dbSyncOrderServerTime();
+  const shared = context.dbSyncOrderServerTime();
+  const save = context.dbSyncOrderServerTime({force:true});
+  assert.equal(pending.length,2);
+  const now = '2026-12-25T02:01:00.000Z';
+  pending[1]({data:now});
+  assert.equal((await save).toISOString(),now);
+  pending[0]({data:'2026-12-25T01:59:59Z'});
+  for (const time of await Promise.all([first,shared])) assert.equal(time.toISOString(),now);
+  assert.equal(context.getOrderServerTime().toISOString(),now);
+});
+
 test('clock synchronization caches by session, refreshes on save and fails closed on errors', async () => {
   const clock = clockHarness('2036-01-01T00:00:00Z');
   let calls = 0; let scope = 'admin|project'; let fail = false;

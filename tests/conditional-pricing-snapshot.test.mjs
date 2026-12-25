@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import {createListReader} from '../js/services/list-delta.js';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -11,6 +12,7 @@ const importSource = async relative => import(`data:text/javascript;base64,${Buf
 const pricing = await importSource('js/domain/pricing.js');
 const { collectAllPages } = await importSource('js/domain/pagination.js');
 const { createEgressMeter } = await importSource('js/domain/egress-metrics.js');
+const { createApplicationEgressReporter } = await importSource('js/domain/application-egress.js');
 const executable = read('js/services/supabase.js').replace(/^import .+;\r?\n/gm, '').replace(/^export /gm, '');
 const executableState = read('js/state.js').replace(/^export /gm, '');
 const actor = { id: 'profile-1', authUserId: 'actor-1', role: 'accounting', companyId: 'company-1' };
@@ -46,7 +48,8 @@ function createHarness({ user = actor, cache = null, cacheLoader = null, tables 
   const storage = new Map();
   let nextTimer = 1;
   const context = vm.createContext({
-    ...pricing, collectAllPages, createEgressMeter,
+    ...pricing, collectAllPages, createEgressMeter, createApplicationEgressReporter,
+    createListReader, structuredClone, crypto:globalThis.crypto,
     console: { log() {}, warn() {}, error() {} },
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     showToast() {}, rawMaterialsSeed: [],
@@ -108,6 +111,56 @@ function createHarness({ user = actor, cache = null, cacheLoader = null, tables 
     load: () => vm.runInContext("fetchCloudData({ onlyDomains: ['pricelists'], hydrateCustomerHistory: false })", context),
   };
 }
+
+test('Cloud list revalidates after concurrent edits and discards earlier sessions and epochs', async () => {
+  let debt=42,version=1,delay=null;
+  const h=createHarness({rpc:async(name,params)=>{
+    assert.equal(name,'rpc_list_delta');
+    const row = JSON.stringify(['c1','Nhà phân phối',debt]);
+    if(delay) await delay.promise;
+    const data={version,count:1,cols:'["id","name","debt"]',rows:[row]};
+    return {data};
+  }});
+  h.run("retentionProjectUrl='https://project.example'; state.retentionEpoch=0");
+  const refresh=()=>h.run("fetchCloudData({onlyDomains:['customers']})");
+  await refresh();
+  assert.equal(h.state.customers[0].debt,42);
+  delay=deferred();
+  const p=refresh();
+  await new Promise(resolve=>setImmediate(resolve));
+  h.run("markListChange('customers')");
+  debt=73;
+  delay.resolve();delay=null;
+  await p;
+  assert.equal(h.state.customers[0].debt,73);
+  assert.equal(h.rpcCalls.length,3);
+  assert.equal(h.rpcCalls[1].params.p_known.length,1);
+  h.state.currentUser={...actor};
+  await refresh();
+  assert.deepEqual(h.rpcCalls.at(-1).params.p_known,[]);
+  delay=deferred();
+  const old=refresh();
+  await new Promise(resolve=>setImmediate(resolve));
+  h.state.retentionEpoch=1;
+  h.state.customers=[];
+  delay.resolve();
+  await old;
+  assert.deepEqual(h.state.customers,[]);
+});
+
+test('late search results never overwrite an order after the query was superseded', async () => {
+  const delay = deferred();
+  const h=createHarness({rpc:async()=>{
+    await delay.promise;
+    return {data:{version:1,count:1,cols:'["id","total_payable"]',rows:['["HD-5706",10]']}};
+  }});
+  h.run("retentionProjectUrl='https://project.example'; state.retentionEpoch=0; state.savedOrders=[{id:'HD-5706',totalPayable:25}]; let currentSearch=true;");
+  const response=h.run("dbSearchOrdersForHistory('5706',null,null,500,()=>currentSearch)");
+  h.run("currentSearch=false");
+  delay.resolve();
+  assert.deepEqual(json(await response),[]);
+  assert.equal(h.state.savedOrders[0].totalPayable,25);
+});
 
 test('cold sessions load complete authorized rows through the conditional RPC', async () => {
   for (const role of ['admin', 'accounting', 'sale']) {

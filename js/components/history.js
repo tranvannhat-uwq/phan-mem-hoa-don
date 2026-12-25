@@ -1,24 +1,25 @@
 import { state } from '../state.js';
 import { showToast, formatCurrency, formatNumber, safeCreateIcons, formatDateTime, isSameUser, getManagerDisplayName, getCustomerName, getUserById, getUserDisplayName, getCompanyName, normalizeCompanyId, getCompanyIdByBrand, getCanonicalBrandName } from '../utils.js';
-import { dbDeleteOrder, dbDeleteAllOrders, dbCancelOrder, dbRefreshCustomerFinancialState, dbUpdateOrderNotes, dbLoadOrdersForHistoryRange, dbSearchOrdersForHistory, cacheOrdersLocally } from '../services/supabase.js?v=20261225-south-view-v1';
-import { ensurePanelCloudData, renderAll } from '../main.js?v=20261225-south-view-v1';
-import { openPrintTypeModal, resetInvoiceBuilder, syncInvoiceBusinessDateControl } from './invoice.js?v=20261225-south-view-v1';
-import { openHistoryOrderExportModal } from './customers.js?v=20261225-south-view-v1';
+import { dbDeleteOrder, dbDeleteAllOrders, dbCancelOrder, dbRefreshCustomerFinancialState, dbUpdateOrderNotes, dbLoadOrdersForHistoryRange, dbSearchOrdersForHistory, cacheOrdersLocally } from '../services/supabase.js?v=20261225-list-delta-v1';
+import { ensurePanelCloudData, renderAll } from '../main.js?v=20261225-list-delta-v1';
+import { openPrintTypeModal, resetInvoiceBuilder, syncInvoiceBusinessDateControl } from './invoice.js?v=20261225-list-delta-v1';
+import { openHistoryOrderExportModal } from './customers.js?v=20261225-list-delta-v1';
 import {
   getOrderFinancialBreakdown,
   isOrderIncludedInFinancialSummary,
   calculateHistoryFinancialSummary,
   isSalesReturnActive
-} from '../domain/order-financials.js?v=20261225-south-view-v1';
+} from '../domain/order-financials.js?v=20261225-list-delta-v1';
 import { getOrderDisplayCode } from '../domain/order-display.js';
 import { matchesHistoryOrderStatuses } from '../domain/order-status.js';
-import { openLinkedOrderReturn } from './linked-order-return.js?v=20261225-south-view-v1';
-import { currentBusinessDateTimeInputValue, orderDateToDateTimeInputValue, formatOrderBusinessDateTime, orderWeekWindow, getOrderServerTime, currentBusinessDateInputValue } from '../domain/order-business-date.js?v=20261225-south-view-v1';
-import { normalizeOrderItemsForEditing, resolveOrderCustomerForEditing } from '../domain/order-edit.js?v=20261225-south-view-v1';
-import { getApplicablePriceList, normalizePriceListType, PRICE_LIST_TYPES } from '../domain/pricing.js?v=20261225-south-view-v1';
+import { openLinkedOrderReturn } from './linked-order-return.js?v=20261225-list-delta-v1';
+import { currentBusinessDateTimeInputValue, orderDateToDateTimeInputValue, formatOrderBusinessDateTime, orderWeekWindow, getOrderServerTime, currentBusinessDateInputValue } from '../domain/order-business-date.js?v=20261225-list-delta-v1';
+import { normalizeOrderItemsForEditing, resolveOrderCustomerForEditing } from '../domain/order-edit.js?v=20261225-list-delta-v1';
+import { getApplicablePriceList, normalizePriceListType, PRICE_LIST_TYPES } from '../domain/pricing.js?v=20261225-list-delta-v1';
 
 const selectedHistoryOrderIdsForExport = new Set();
 let historyFilterTimer = null;
+let historySearchTimer = null;
 let historyRenderCache = null;
 let historyFinancialCache = null;
 let expandedHistoryOrderId = null;
@@ -206,14 +207,16 @@ function getHistoryDateWindow() {
 }
 
 async function reloadHistoryDateWindow() {
+  cancelHistorySearch();
   const requestId = ++historyWindowRequestId;
   const window = getHistoryDateWindow();
   const container = document.getElementById('history-orders-container');
   if (container) {
     container.innerHTML = '<div class="empty-state"><div class="empty-state-title">Đang tải đúng khoảng thời gian…</div></div>';
   }
-  await dbLoadOrdersForHistoryRange(window.startIso, window.endExclusiveIso);
+  const result = await dbLoadOrdersForHistoryRange(window.startIso, window.endExclusiveIso);
   if (requestId !== historyWindowRequestId) return;
+  if (result === false) showToast('Chưa tải được lịch sử mới nhất. Vui lòng thử lại.', 'warning');
   historyRenderCache = null;
   historyFinancialCache = null;
   renderHistoryOrders();
@@ -233,8 +236,31 @@ function scheduleHistoryFilter(onFilterChange) {
   }, 180);
 }
 
-async function reloadHistorySearch() {
-  const requestId = ++historySearchRequestId;
+function cancelHistorySearch() {
+  clearTimeout(historySearchTimer);
+  historySearchTimer = null;
+  historySearchRequestId++;
+}
+
+function scheduleHistorySearch() {
+  cancelHistorySearch();
+  const requestId = historySearchRequestId;
+  const user = state.currentUser;
+  const current = () => user === state.currentUser && requestId === historySearchRequestId;
+  // Keep local filtering responsive while the user types. Only the final
+  // search may merge server results into the visible history.
+  historySearchTimer = setTimeout(() => {
+    if (!current()) return;
+    state.historyPage = 1;
+    renderHistoryOrders();
+    if (!document.getElementById('history-search-input')?.value.trim()) return;
+    historySearchTimer = setTimeout(() => {
+      if (current()) void reloadHistorySearch(current);
+    }, 230);
+  }, 120);
+}
+
+async function reloadHistorySearch(current) {
   const searchTerm = document.getElementById('history-search-input')?.value.trim() || '';
   if (!searchTerm) {
     renderHistoryOrders();
@@ -242,8 +268,9 @@ async function reloadHistorySearch() {
   }
 
   const window = getHistoryDateWindow();
-  await dbSearchOrdersForHistory(searchTerm, window.startIso, window.endExclusiveIso);
-  if (requestId !== historySearchRequestId) return;
+  const result = await dbSearchOrdersForHistory(searchTerm, window.startIso, window.endExclusiveIso, 500, current);
+  if (!current()) return;
+  if (result === false) showToast('Chưa kiểm tra được kết quả mới nhất trên máy chủ.', 'warning');
   historyRenderCache = null;
   historyFinancialCache = null;
   renderHistoryOrders();
@@ -578,10 +605,7 @@ export function setupHistoryPanel() {
   };
 
   if (searchInput) {
-    searchInput.addEventListener('input', () => scheduleHistoryFilter(() => {
-      state.historyPage = 1;
-      void reloadHistorySearch();
-    }));
+    searchInput.addEventListener('input', scheduleHistorySearch);
   }
   
   // Thiết lập các bộ lọc thời gian, công ty, nhãn sơn, nhân viên
@@ -661,11 +685,15 @@ export function setupHistoryPanel() {
       
       showToast('Đang làm mới dữ liệu từ Cloud...', 'info');
       try {
+        cancelHistorySearch();
         const window = getHistoryDateWindow();
-        await Promise.all([
+        const [orders, returns] = await Promise.all([
           dbLoadOrdersForHistoryRange(window.startIso, window.endExclusiveIso),
           ensurePanelCloudData('history-panel', { force: true, domains: ['salesReturns'] })
         ]);
+        if (orders === false || !returns || returns.failedDomains?.length) {
+          throw new Error('Chưa tải đủ đơn hàng và phiếu trả. Vui lòng thử lại.');
+        }
         renderAll();
         showToast('Đã làm mới dữ liệu từ Cloud thành công!', 'success');
       } catch (err) {

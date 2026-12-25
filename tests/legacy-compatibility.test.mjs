@@ -33,8 +33,11 @@ test('customer profile persistence is a non-financial whitelist', async () => {
 test('cashbook UI never guesses the financial route', async () => {
   const ui = await read('js/components/so_quy.js');
   const service = await read('js/services/supabase.js');
-  assert.match(ui, /dbCancelCashbookEntry/);
-  assert.doesNotMatch(ui, /isCustomerDebtReceipt\(t\)/);
+  // Receipt classification is also used to display the debt impact on details.
+  // Only the cancellation handler must defer classification to the server.
+  const handler = ui.split("detailRow.querySelector('.js-cashbook-inline-cancel')")[1]?.split('\n}')[0] || '';
+  assert.match(handler, /await dbCancelCashbookEntry\(cashbookId,/);
+  assert.doesNotMatch(handler, /isCustomerDebtReceipt|rpc_cancel_|dbCancelCustomerPayment/);
   assert.match(service, /rpc_cancel_cashbook_entry/);
   assert.match(service, /missingCompatibilityRpc/);
   assert.doesNotMatch(service, /isCustomerDebtReceipt\(transaction/);

@@ -109,7 +109,16 @@ export function createEgressMeter({
   const pending = new Set();
 
   function counterFor(input, init) {
-    const endpoint = supabaseMetricRoute(input);
+    let endpoint = supabaseMetricRoute(input);
+    // Keep only the allowlisted domain. Never store filters, IDs or search text.
+    if (endpoint === '/rest/v1/rpc/rpc_list_delta' && typeof init?.body === 'string') {
+      try {
+        const { p_kind, p_search } = JSON.parse(init.body);
+        if (['customers','products','orders','draft_orders','sales_returns','sales_return_items'].includes(p_kind)) {
+          endpoint = '/rest/v1/' + (p_kind === 'orders' && p_search ? 'order_search' : p_kind);
+        }
+      } catch (_) { /* Unrecognized bodies fall into the RPC bucket. */ }
+    }
     const method = requestMethod(input, init);
     const key = `${method} ${endpoint}`;
     if (counters.has(key)) return counters.get(key);

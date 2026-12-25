@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261225-south-view-v1';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261225-list-delta-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
@@ -8,35 +8,50 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261225-south-view-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261225-south-view-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261225-list-delta-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261225-list-delta-v1';
 import { collectAllPages } from '../domain/pagination.js';
-import { createEgressMeter } from '../domain/egress-metrics.js';
-import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261225-south-view-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261225-south-view-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261225-south-view-v1';
+import { createListReader } from './list-delta.js';
+import { createEgressMeter } from '../domain/egress-metrics.js?v=20261225-list-delta-v1';
+import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261225-list-delta-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261225-list-delta-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261225-list-delta-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261225-south-view-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261225-list-delta-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
 
 let orderClockScope = '';
 let orderClockSyncedAt = -Infinity;
+let pendingClock = null;
+let clockClient = null;
 export async function dbSyncOrderServerTime({ force = false } = {}) {
   if (!isCloudActive || !supabaseClient) throw new Error('Cần kết nối Cloud để lấy đúng thời gian lên đơn.');
   const scope = getRetentionSessionScope();
-  if (!force && scope === orderClockScope && performance.now() - orderClockSyncedAt < 60000) {
+  const client = supabaseClient;
+  if (!force && client === clockClient && scope === orderClockScope && performance.now() - orderClockSyncedAt < 60000) {
     const cached = getOrderServerTime();
     if (cached) return cached;
   }
-  const { data, error } = await supabaseClient.rpc('rpc_order_server_time');
-  if (error) throw new Error('Chưa lấy được thời gian máy chủ. Vui lòng thử lưu lại.');
-  if (scope !== getRetentionSessionScope()) throw new Error('Phiên đăng nhập đã thay đổi. Vui lòng thử lại.');
-  setOrderServerTime(data);
-  orderClockScope = scope;
-  orderClockSyncedAt = performance.now();
-  return getOrderServerTime();
+  if (!force && pendingClock?.scope === scope && pendingClock.client === client) return pendingClock.promise;
+  const task = { scope, client };
+  if (pendingClock?.client === client && pendingClock.scope === scope) pendingClock.next = task;
+  pendingClock = task;
+  task.promise = (async () => {
+    const { data, error } = await client.rpc('rpc_order_server_time');
+    if (error) throw new Error('Chưa lấy được thời gian máy chủ. Vui lòng thử lưu lại.');
+    if (client !== supabaseClient || scope !== getRetentionSessionScope()) throw new Error('Phiên đăng nhập đã thay đổi. Vui lòng thử lại.');
+    if (task.next) return task.next.promise;
+    if (task !== pendingClock) throw new Error('Vui lòng đồng bộ lại thời gian máy chủ.');
+    setOrderServerTime(data);
+    clockClient = client;
+    orderClockScope = scope;
+    orderClockSyncedAt = performance.now();
+    return getOrderServerTime();
+  })();
+  try { return await task.promise; }
+  finally { if (pendingClock === task) pendingClock = null; }
 }
 
 // Counts only this Supabase client's HTTP responses. Realtime WebSocket and
@@ -48,6 +63,42 @@ const applicationEgressReporter = createApplicationEgressReporter({
   actor: () => isCloudActive && state.currentUser?.authUserId ? String(state.currentUser.authUserId) : ''
 });
 let retentionProjectUrl = '';
+let activeLists;
+
+// A change delivered while the corresponding snapshot is being fetched must
+// not be overwritten by the older response. Revalidate the complete group.
+const listChanges = new Map();
+function markListChange(kind) {
+  listChanges.set(kind, (listChanges.get(kind) || 0) + 1);
+}
+async function readStableList(kind, load) {
+  const session = listSession();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const before = listChanges.get(kind);
+    const result = await load();
+    if (!session.current()) throw new Error('Phiên dữ liệu đã thay đổi.');
+    if (before === listChanges.get(kind)) return result;
+  }
+  throw new Error('Dữ liệu đang thay đổi liên tục. Vui lòng tải lại.');
+}
+
+function listSession() {
+  const client = supabaseClient, user = state.currentUser, epoch = state.retentionEpoch;
+  const scope = JSON.stringify([retentionProjectUrl, currentPricingScope(), epoch]);
+  const current = () => isCloudActive && client === supabaseClient && user === state.currentUser &&
+    scope === JSON.stringify([retentionProjectUrl, currentPricingScope(), state.retentionEpoch]);
+  if (!activeLists?.current()) {
+    const read = user?.authUserId && retentionProjectUrl && Number.isSafeInteger(epoch)
+      && tableOrdersName === 'orders' && typeof structuredClone === 'function' && globalThis.crypto?.subtle
+      ? createListReader() : null;
+    activeLists = { current, read: async (kind, filters, legacy) => {
+      const rows = await (read ? read(client, kind, filters, legacy, current) : legacy());
+      if (!current()) throw new Error('Phiên dữ liệu đã thay đổi.');
+      return rows;
+    }};
+  }
+  return activeLists;
+}
 
 function retentionAwareFetch(input, init = {}) {
   const url = typeof input === 'string' ? input : String(input?.url || input || '');
@@ -65,9 +116,19 @@ function retentionAwareFetch(input, init = {}) {
     });
 }
 
-export async function syncRetentionState() {
+let pendingRetention;
+export async function syncRetentionState({ force = false } = {}) {
   if (!supabaseClient || !state.currentUser) return { available: false };
   const client = supabaseClient; const user = state.currentUser; const project = retentionProjectUrl;
+  if (!force && pendingRetention?.client === client && pendingRetention.user === user
+      && pendingRetention.project === project) return pendingRetention.promise;
+  const task = { client, user, project, promise: readRetentionStatus(client, user, project) };
+  pendingRetention = task;
+  try { return await task.promise; }
+  finally { if (task === pendingRetention) pendingRetention = null; }
+}
+
+async function readRetentionStatus(client, user, project) {
   const { data, error } = await client.rpc('rpc_retention_status');
   if (client !== supabaseClient || user !== state.currentUser || project !== retentionProjectUrl) throw new Error('Phiên đăng nhập đã thay đổi.');
   const markerKey = `billing_retention_epoch:${project}`;
@@ -83,6 +144,7 @@ export async function syncRetentionState() {
   const epoch = Number(data.epoch);
   if (!Number.isSafeInteger(epoch) || epoch < 0) throw new Error('Phiên dữ liệu máy chủ không hợp lệ.');
   const initialSync = state.retentionEpoch === null;
+  if (!initialSync && epoch < state.retentionEpoch) throw new Error('Phiên dữ liệu đã thay đổi.');
   const changed = epoch !== (initialSync ? storedEpoch : state.retentionEpoch);
   state.retentionAvailable = true;
   state.retentionEpoch = epoch;
@@ -92,6 +154,7 @@ export async function syncRetentionState() {
     localStorage.setItem(markerKey, String(epoch));
   } catch (_) { /* storage failure cannot restore purged records */ }
   if (changed) {
+    activeLists = null;
     for (const domain of ['savedOrders', 'customers', 'salesReturns', 'cashbookTransactions', 'purchases', 'suppliers']) state[domain] = [];
     clearCashbookView();
     state.cloudLoadStatus = {};
@@ -147,7 +210,7 @@ export async function dbExecuteMonthlyRetention(jobId, backupSha256, confirmatio
     || !Number.isSafeInteger(job.result.epoch) || job.result.epoch < 1) {
     throw new Error('Database chưa ghi nhận xóa hoàn tất. Chưa thể báo xóa thành công; hãy bấm Kiểm tra kết quả.');
   }
-  const status = await syncRetentionState();
+  const status = await syncRetentionState({ force: true });
   if (getRetentionSessionScope() !== scope || status.epoch < job.result.epoch
     || !(Date.parse(status.cutoff) >= Date.parse(job.cutoff))) {
     throw new Error('Chưa đối chiếu được mốc dữ liệu sau xóa. Hãy bấm Kiểm tra kết quả trước khi tiếp tục.');
@@ -178,6 +241,8 @@ export async function dbAdminSystemStatus(refresh = false) {
 }
 
 export function resetAuthenticatedBusinessState() {
+  activeLists = null;
+  pendingClock = clockClient = null;
   applicationEgressReporter.reset();
   clearCashbookView();
   for (const domain of [
@@ -750,6 +815,14 @@ export async function retrySupabaseConnection() {
 
 // Hàm phụ trợ tải toàn bộ dữ liệu (bỏ giới hạn mặc định 1000 dòng của PostgREST)
 async function fetchFullTableData(tableName, columns = '*', client = supabaseClient, isRequestCurrent = null) {
+  if (tableName === 'customers' && columns === CUSTOMER_LIST_COLUMNS && client === supabaseClient) {
+    return readStableList('customers', () =>
+      listSession().read('customers', {}, () => readTablePages(tableName, columns, client, isRequestCurrent)));
+  }
+  return readTablePages(tableName, columns, client, isRequestCurrent);
+}
+
+async function readTablePages(tableName, columns, client, isRequestCurrent) {
   const pageSize = 1000;
   return collectAllPages((offset, end) => {
     if (isRequestCurrent && !isRequestCurrent()) throw new Error('session_changed');
@@ -1085,6 +1158,7 @@ function mapCustomerDebtTransaction(row) {
 }
 
 export function applyCustomerDebtRealtimePayload(payload = {}) {
+  markListChange('customers');
   const row = payload.new || payload.old || {};
   const customerId = String(row.customer_id || '');
   const ledgerId = String(row.id || '');
@@ -1531,7 +1605,7 @@ function applyHistoryOrderWindow(query, startIso = null, endExclusiveIso = null)
 }
 
 async function fetchOrderRowsForHistoryWindow(startIso = null, endExclusiveIso = null) {
-  return collectAllPages((offset, end) => {
+  const legacy = () => collectAllPages((offset, end) => {
     const query = supabaseClient
       .from(tableOrdersName)
       .select('*', { count: 'exact' })
@@ -1540,6 +1614,7 @@ async function fetchOrderRowsForHistoryWindow(startIso = null, endExclusiveIso =
       .range(offset, end);
     return applyHistoryOrderWindow(query, startIso, endExclusiveIso);
   }, 500);
+  return listSession().read('orders', {p_start:startIso,p_end:endExclusiveIso}, legacy);
 }
 
 function replaceLoadedOrderWindow(rawOrders, startIso = null, endExclusiveIso = null) {
@@ -1565,7 +1640,7 @@ function replaceLoadedOrderWindow(rawOrders, startIso = null, endExclusiveIso = 
 export async function dbLoadOrdersForHistoryRange(startIso = null, endExclusiveIso = null) {
   if (!isCloudActive || !supabaseClient) return false;
   try {
-    const rows = await fetchOrderRowsForHistoryWindow(startIso, endExclusiveIso);
+    const rows = await readStableList('orders', () => fetchOrderRowsForHistoryWindow(startIso, endExclusiveIso));
     return replaceLoadedOrderWindow(rows, startIso, endExclusiveIso);
   } catch (error) {
     console.warn('Không thể tải lịch sử đơn hàng theo khoảng ngày:', error);
@@ -1576,7 +1651,7 @@ export async function dbLoadOrdersForHistoryRange(startIso = null, endExclusiveI
 export async function dbFetchOrdersForHistoryRange(startIso = null, endExclusiveIso = null) {
   if (!isCloudActive || !supabaseClient) return false;
   try {
-    const rows = await fetchOrderRowsForHistoryWindow(startIso, endExclusiveIso);
+    const rows = await readStableList('orders', () => fetchOrderRowsForHistoryWindow(startIso, endExclusiveIso));
     return (rows || []).map(order => mapOrderRowForState(order, false));
   } catch (error) {
     console.warn('Không thể truy vấn đơn hàng theo khoảng ngày:', error);
@@ -1588,7 +1663,8 @@ export async function dbSearchOrdersForHistory(
   searchTerm,
   startIso = null,
   endExclusiveIso = null,
-  limit = 500
+  limit = 500,
+  isCurrent = () => true
 ) {
   if (!isCloudActive || !supabaseClient) return false;
   const query = String(searchTerm || '').trim();
@@ -1602,33 +1678,38 @@ export async function dbSearchOrdersForHistory(
       .map(customer => String(customer.id || '').trim())
       .filter(Boolean);
 
-    const applyDateWindow = request => applyHistoryOrderWindow(request, startIso, endExclusiveIso);
-    const createSearchQuery = (column) => applyDateWindow(supabaseClient
-      .from(tableOrdersName)
-      .select('*')
-      .ilike(column, `%${query}%`))
-      .order('order_date', { ascending: false })
-      .order('created_at', { ascending: false })
-      .limit(safeLimit);
-    const requests = [
-      createSearchQuery('customer_name'),
-      createSearchQuery('id')
-    ];
+    const legacy = async () => {
+      const applyDateWindow = request => applyHistoryOrderWindow(request, startIso, endExclusiveIso);
+      const createSearchQuery = (column) => applyDateWindow(supabaseClient
+        .from(tableOrdersName)
+        .select('*')
+        .ilike(column, `%${query}%`))
+        .order('order_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(safeLimit);
+      const requests = [
+        createSearchQuery('customer_name'),
+        createSearchQuery('id')
+      ];
 
-    if (matchingCustomerIds.length > 0) {
-      requests.push(fetchCustomerOrderWindow(supabaseClient.rpc.bind(supabaseClient), {
-        customerIds: matchingCustomerIds, start: startIso, end: endExclusiveIso, limit: safeLimit
-      }).then(data => ({ data, error: null })));
-    }
+      if (matchingCustomerIds.length > 0) {
+        requests.push(fetchCustomerOrderWindow(supabaseClient.rpc.bind(supabaseClient), {
+          customerIds: matchingCustomerIds, start: startIso, end: endExclusiveIso, limit: safeLimit
+        }).then(data => ({ data, error: null })));
+      }
 
-    const results = await Promise.all(requests);
-    const failed = results.find(result => result.error);
-    if (failed) throw failed.error;
+      const results = await Promise.all(requests);
+      const failed = results.find(result => result.error);
+      if (failed) throw failed.error;
 
-    const mapped = results
-      .flatMap(result => result.data || [])
-      .filter((order, index, rows) => rows.findIndex(item => String(item.id) === String(order.id)) === index)
-      .map(order => mapOrderRowForState(order, false));
+      return results.flatMap(result => result.data || [])
+        .filter((order, index, rows) => rows.findIndex(item => String(item.id) === String(order.id)) === index);
+    };
+    const raw = await readStableList('orders', () => listSession().read('orders', {
+      p_search: query, p_start: startIso, p_end: endExclusiveIso, p_ids: matchingCustomerIds, p_limit: safeLimit
+    }, legacy));
+    if (!isCurrent()) return [];
+    const mapped = raw.map(order => mapOrderRowForState(order, false));
     const searchedIds = new Set(mapped.map(order => String(order.id)));
     state.savedOrders = [
       ...mapped,
@@ -1647,6 +1728,7 @@ export async function dbSearchOrdersForHistory(
 // Fall back to dbRefreshOrderById only when an installation sends an
 // incomplete payload.
 export function applyOrderRealtimePayload(payload = {}, { isDraft = false } = {}) {
+  markListChange('orders');
   const row = payload.new || payload.old || {};
   const orderId = String(row.id || '');
   if (!orderId) return false;
@@ -1794,6 +1876,7 @@ export function applyPayrollProductGroupRealtimePayload(payload = {}) {
 }
 
 export function applyProductRealtimePayload(payload = {}) {
+  markListChange('products');
   const row = payload.new || payload.old || {};
   const id = String(row.id || '');
   const code = String(row.code || '');
@@ -1887,11 +1970,12 @@ export async function fetchCloudData(options = {}) {
     // Luồng tải dữ liệu lõi (nếu lỗi sẽ dừng và báo lỗi toàn cục)
     const fetchProducts = async () => {
       try {
-        const prodData = await collectAllPages((offset, end) => supabaseClient
+        const legacy = () => collectAllPages((offset, end) => supabaseClient
           .from(tableProductsName)
           .select('*', { count: 'exact' })
           .order('code', { ascending: true })
           .range(offset, end));
+        const prodData = await readStableList('products', () => listSession().read('products', {}, legacy));
         
         if (!isCurrentCloudRequest()) return;
         state.products = (prodData || []).map(row => normalizeProductRow(row));
@@ -1945,10 +2029,11 @@ export async function fetchCloudData(options = {}) {
 
         const { start, endExclusive } = orderWeekWindow(serverNow);
         const currentWeek = { startIso: start.toISOString(), endExclusiveIso: endExclusive.toISOString() };
-        const [rawOrders, rawDrafts] = await Promise.all([
+        const [rawOrders, rawDrafts] = await readStableList('orders', () => Promise.all([
           fetchOrderRowsForHistoryWindow(currentWeek.startIso, currentWeek.endExclusiveIso),
-          fetchFullTableData(tableDraftOrdersName)
-        ]);
+          listSession().read('draft_orders', {}, () => fetchFullTableData(tableDraftOrdersName))
+        ]));
+        if (!isCurrentCloudRequest()) return;
         replaceLoadedOrderWindow(rawOrders, currentWeek.startIso, currentWeek.endExclusiveIso);
         const mappedDrafts = rawDrafts.map(o => mapOrderRowForState(o, true));
         const withoutOldDrafts = state.savedOrders.filter(order => order.status !== 'draft');
@@ -1956,9 +2041,9 @@ export async function fetchCloudData(options = {}) {
           .sort((a, b) => new Date(b.date) - new Date(a.date));
         cacheOrdersLocally(state.savedOrders);
       } catch (ordErr) {
-        console.warn("Could not load orders from Supabase, fallback to local:", ordErr.message);
+        if (!isCurrentCloudRequest()) return;
+        console.warn("Could not refresh orders from Supabase:", ordErr.message);
         markDomainFailed('orders', ordErr);
-        if (!state.savedOrders?.length) state.savedOrders = readLocalJsonCache('billing_system_orders', []);
       }
     };
 
@@ -2551,8 +2636,11 @@ export async function fetchCloudData(options = {}) {
 
     const fetchSalesReturns = async () => {
       try {
-        const returnsData = await fetchFullTableData(tableSalesReturnsName);
-        const itemsData = await fetchFullTableData(tableSalesReturnItemsName);
+        const [returnsData, itemsData] = await readStableList('salesReturns', () => Promise.all([
+          listSession().read('sales_returns', {}, () => fetchFullTableData(tableSalesReturnsName)),
+          listSession().read('sales_return_items', {}, () => fetchFullTableData(tableSalesReturnItemsName))
+        ]));
+        if (!isCurrentCloudRequest()) return;
         if (returnsData) {
           const itemsMap = new Map();
           if (itemsData) {
@@ -2603,9 +2691,8 @@ export async function fetchCloudData(options = {}) {
           saveSalesReturns(state.salesReturns);
         }
       } catch (err) {
-        console.warn("Could not load sales returns from Supabase, using local:", err.message);
+        console.warn("Could not refresh sales returns from Supabase:", err.message);
         markDomainFailed('salesReturns', err);
-        if (!state.salesReturns?.length) state.salesReturns = getSalesReturns();
       }
     };
 
@@ -3724,6 +3811,7 @@ export async function dbFetchCustomerById(customerId) {
 // fields present in the payload so older schemas remain compatible and local
 // debt-history hydration is preserved without another network request.
 export function applyCustomerRealtimePayload(payload = {}) {
+  markListChange('customers');
   const row = payload.new || payload.old || {};
   const customerId = String(row.id || '');
   if (!customerId) return false;
@@ -3825,6 +3913,7 @@ export async function dbRefreshOrderById(orderId, { isDraft = false, deleted = f
 }
 
 export async function dbRefreshSalesReturnById(returnId, { deleted = false } = {}) {
+  markListChange('salesReturns');
   if (!isCloudActive || !supabaseClient || !returnId) return false;
   const removeFromState = () => {
     state.salesReturns = (state.salesReturns || [])
