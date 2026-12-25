@@ -61,6 +61,11 @@ test('list validation checks permissions, complete membership, updates and overl
     const start='2026-12-23T03:00:00Z';
     assert.equal((await call('orders',{p_end:start})).length,0);
     assert.equal((await call('orders',{p_start:start})).length,315);
+    const after='2026-12-23T03:00:01Z';
+    assert.equal((await call('orders',{p_start:after})).length,0);
+    assert.equal((await call('orders',{p_search:'HD-',p_start:start,p_end:after})).length,315);
+    assert.equal((await call('orders',{p_search:'HD-',p_end:start})).length,0);
+    assert.equal((await call('orders',{p_search:'HD-',p_start:after})).length,0);
     assert.equal((await call('orders',{p_search:'HD-1',p_ids:['retention-customer']})).length,315);
     assert.equal((await call('orders',{p_search:'đại lý 12',p_limit:3})).length,3);
     assert.deepEqual((await call('orders',{p_search:'HD-202'})).map(r=>r.id),['HD-202']);
