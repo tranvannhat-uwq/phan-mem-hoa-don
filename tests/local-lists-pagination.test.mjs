@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { paginationDocument } from './helpers/list-pagination-dom.mjs';
+import { canViewSouth } from '../js/domain/south-access.js';
 
 const read = file => readFileSync(new URL(`../js/components/${file}.js`, import.meta.url), 'utf8');
 const pagination = read('list-pagination').replace(/^export /gm, '');
@@ -12,7 +13,8 @@ test('user paging preserves action IDs and global row numbers, then resets for a
   const users = Array.from({ length: 53 }, (_, index) => ({ id: `u${index}`, username: `USER-${index}`,
     displayName: `Tên ${index}`, role: 'sale', isActive: true }));
   users.push({ id: 'inactive', username: 'HIDDEN', isActive: false });
-  const context = vm.createContext({ document: dom.document, state: { users, companies: [] },
+  users[20].canViewSouthInventory = true;
+  const context = vm.createContext({ canViewSouth, document: dom.document, state: { users, companies: [] },
     isActiveUser: user => user.isActive !== false, getCompanyNameById: () => 'Company', safeCreateIcons() {} });
   const source = read('users');
   const render = source.slice(source.indexOf('function normalizeUserSearch('), source.indexOf('export function openUserModal'));
@@ -22,6 +24,7 @@ test('user paging preserves action IDs and global row numbers, then resets for a
   dom.node('users-pagination').querySelectorAll('[data-page]')[2].click();
   assert.match(dom.node('users-table-body').innerHTML, />21<\/td>/);
   assert.match(dom.node('users-table-body').innerHTML, /data-id="u20"/);
+  assert.equal(dom.node('users-table-body').innerHTML.match(/Kho Miền Nam · Chỉ xem/g)?.length, 1);
   assert.doesNotMatch(dom.node('users-table-body').innerHTML, /data-id="u0"/);
   dom.node('users-pagination').querySelectorAll('[data-page]')[3].click();
   assert.equal((dom.node('users-table-body').innerHTML.match(/<tr>/g) || []).length, 13);

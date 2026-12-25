@@ -1,7 +1,7 @@
 import { state } from '../state.js';
 import { showToast, safeCreateIcons, formatDateTime } from '../utils.js';
-import { bomGateway } from '../services/bom.js?v=20261224-linked-returns-v1';
-import { setupInputPicker } from './input-picker.js?v=20261224-linked-returns-v1';
+import { bomGateway } from '../services/bom.js?v=20261225-south-view-v1';
+import { setupInputPicker } from './input-picker.js?v=20261225-south-view-v1';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const number=value=>Number(value||0).toLocaleString('vi-VN',{maximumFractionDigits:4});

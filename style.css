@@ -1,5 +1,5 @@
 /* Reset and Base Styles */
-#dashboard-panel[hidden],#user-dashboard-access-group[hidden]{display:none!important}
+#dashboard-panel[hidden],.user-dashboard-access-group[hidden]{display:none!important}
 .user-dashboard-access-group{grid-column:1/-1;padding:14px 16px;border:1px solid #cbdcf6;border-radius:10px;background:#f2f7ff}
 .user-dashboard-access-check{display:flex;gap:10px;align-items:center;font-weight:600;cursor:pointer;color:var(--text-primary)}
 .user-dashboard-access-check input{width:18px;height:18px;accent-color:#2563eb;flex-shrink:0}

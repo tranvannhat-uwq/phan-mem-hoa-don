@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261224-linked-returns-v1';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261225-south-view-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
@@ -8,15 +8,15 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261224-linked-returns-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261224-linked-returns-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261225-south-view-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261225-south-view-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createEgressMeter } from '../domain/egress-metrics.js';
-import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261224-linked-returns-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261224-linked-returns-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261224-linked-returns-v1';
+import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261225-south-view-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261225-south-view-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261225-south-view-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261224-linked-returns-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261225-south-view-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -414,6 +414,7 @@ export async function getMaintenanceStatus() {
     updatedAt: data?.updated_at || null,
     updatedBy: data?.updated_by || null,
     ...(typeof data?.can_view_dashboard==='boolean'?{dashboardAccess:data.can_view_dashboard}:{}),
+    ...(typeof data?.can_view_south_inventory === 'boolean' ? {southAccess: data.can_view_south_inventory} : {}),
     available: true
   };
 }
@@ -2211,6 +2212,7 @@ export async function fetchCloudData(options = {}) {
             companyId: u.company_id || u.companyId || 'ABS_NORTH',
             isExternal: u.is_external || false,
             canViewDashboard: u.can_view_dashboard !== false,
+            canViewSouthInventory: u.can_view_south_inventory === true,
             isActive: u.is_active !== false
           };
         });
@@ -4454,6 +4456,7 @@ export async function dbSaveUser(user, { initialPassword = '' } = {}) {
         is_external: user.isExternal || false,
         is_active: user.isActive !== false,
         can_view_dashboard: user.canViewDashboard !== false,
+        can_view_south_inventory: user.role === 'sale' && !user.isExternal && user.canViewSouthInventory === true,
         updated_at: new Date().toISOString()
       };
       
@@ -4469,7 +4472,8 @@ export async function dbSaveUser(user, { initialPassword = '' } = {}) {
       return false;
     }
   }
-  return true;
+  showToast('Chưa kết nối máy chủ. Thông tin tài khoản và quyền truy cập chưa được lưu.', 'danger');
+  return false;
 }
 
 export async function dbDeleteUser(id) {

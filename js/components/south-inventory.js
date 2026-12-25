@@ -1,10 +1,11 @@
-import { setupInputPicker } from './input-picker.js?v=20261224-linked-returns-v1';
+import { setupInputPicker } from './input-picker.js?v=20261225-south-view-v1';
 import { state } from '../state.js';
+import { canManageSouth, canReadSouthMode } from '../domain/south-access.js';
 import { safeCreateIcons, showToast } from '../utils.js';
-import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261224-linked-returns-v1';
-import { southAccess, readSouth, saveSouth } from '../services/south-inventory.js?v=20261224-linked-returns-v1';
-import { southCatalog, southPages, southPreview } from '../domain/south-statement.js?v=20261224-linked-returns-v1';
-import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261224-linked-returns-v1';
+import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261225-south-view-v1';
+import { southAccess, readSouth, saveSouth } from '../services/south-inventory.js?v=20261225-south-view-v1';
+import { southCatalog, southPages, southPreview } from '../domain/south-statement.js?v=20261225-south-view-v1';
+import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261225-south-view-v1';
 
 const kinds = {receipt:'Nhập kho', issue:'Xuất kho', count:'Kiểm kê', opening:'Tồn ban đầu'};
 const help = {
@@ -62,6 +63,7 @@ export function renderSouthInventory() {
 
 function mount(root) {
   const user = state.currentUser;
+  const manager = canManageSouth(user);
   const role = user.role;
   const epoch = state.retentionEpoch;
   const active = () => !disposed && user === state.currentUser && role === user.role && epoch === state.retentionEpoch && southAccess();
@@ -71,17 +73,19 @@ function mount(root) {
   root.innerHTML = `
     <div class="mn-card">
       <div class="mn-bar mn-intro">
-        <div class="mn-title">${icon('warehouse')}<div><h2>Kho Miền Nam</h2><p>Đơn NANO10 MN tự trừ theo quy cách của kho. Không xuất lại bằng tay cho cùng đơn.</p></div></div>
-        <div class="mn-actions">
+        <div class="mn-title">${icon('warehouse')}<div><h2>Kho Miền Nam</h2><p>${manager
+          ? 'Đơn NANO10 MN tự trừ theo quy cách của kho. Không xuất lại bằng tay cho cùng đơn.'
+          : 'Chỉ xem · Tìm theo mã hoặc tên hàng để kiểm tra số kg còn lại của từng nhóm.'}</p></div></div>
+        ${manager ? `<div class="mn-actions">
           ${button('excel','Nhập Excel','file-spreadsheet')}
           ${button('count','Kiểm kê','clipboard-check')}
           ${button('issue','Xuất kho','arrow-up-right')}
           ${button('receipt','Nhập kho','plus','primary')}
-        </div>
+        </div>` : ''}
       </div>
       <div class="mn-stats" aria-live="polite"></div>
       <div class="mn-tabs" role="group" aria-label="Nội dung Kho Miền Nam">
-        ${Object.entries(modes).map(([id,name])=>`<button type="button" data-do="mode" data-tab="${id}">${name}</button>`).join('')}
+        ${Object.entries(modes).filter(([id])=>canReadSouthMode(user,id)).map(([id,name])=>`<button type="button" data-do="mode" data-tab="${id}">${name}</button>`).join('')}
       </div>
       <div class="mn-filters mn-bar">
         <label class="mn-search">${icon('search')}<input class="form-control" type="search" maxlength="160" aria-label="Tìm mã hoặc tên hàng" placeholder="Tìm mã hoặc tên hàng"></label>
@@ -89,7 +93,7 @@ function mount(root) {
           <label>Từ ngày<input class="form-control" type="date" name="from" value="${today.slice(0,8)}01"></label>
           <label>Đến ngày<input class="form-control" type="date" name="to" value="${today}"></label>
         </div>
-        <div class="mn-actions">${button('refresh','Làm mới','refresh-cw')}${button('export','Xuất Excel','download','primary')}</div>
+        <div class="mn-actions">${button('refresh','Làm mới','refresh-cw')}${manager ? button('export','Xuất Excel','download','primary','hidden') : ''}</div>
       </div>
       <p class="mn-report-note">Đơn vị kg. Tồn đầu kỳ bao gồm số dư khởi tạo. Điều chỉnh là chênh lệch khi kiểm kê.</p>
       <div class="mn-error" role="alert" hidden></div>
@@ -98,6 +102,7 @@ function mount(root) {
     </div>`;
 
   const clearError = () => { $('.mn-error').hidden = true; };
+  const exportButton = $('[data-do="export"]');
   const fail = e => { $('.mn-error').textContent = textError(e); $('.mn-error').hidden = false; };
   const filters = () => {
     const f = {mode, search:$('.mn-search input').value.trim()};
@@ -108,7 +113,7 @@ function mount(root) {
     }
     return f;
   };
-  const quick = i => `<td><div class="mn-quick">${button('receipt','Nhập',null,'secondary',`data-index="${i}"`)}${button('issue','Xuất',null,'secondary',`data-index="${i}"`)}${mode==='stock'?button('count','Kiểm kê',null,'secondary',`data-index="${i}"`):''}</div></td>`;
+  const quick = i => !manager ? '' : `<td><div class="mn-quick">${button('receipt','Nhập',null,'secondary',`data-index="${i}"`)}${button('issue','Xuất',null,'secondary',`data-index="${i}"`)}${mode==='stock'?button('count','Kiểm kê',null,'secondary',`data-index="${i}"`):''}</div></td>`;
   function tableRow(r,i) {
     const product = `<td><strong>${esc(r.code)}</strong></td><td>${esc(r.name)}</td>`;
     if (mode === 'stock') return `<tr>${product}${amount(r.quantity)}<td>${time.format(new Date(r.updatedAt))}</td>${quick(i)}</tr>`;
@@ -127,8 +132,11 @@ function mount(root) {
     root.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===mode));
     $('.mn-dates').hidden = !['history','report'].includes(mode);
     $('.mn-search input').placeholder = mode==='history' ? 'Tìm mã đơn, mã hàng hoặc tên hàng' : 'Tìm mã hoặc tên hàng';
-    $('.mn-report-note').hidden = $('[data-do="export"]').hidden = mode !== 'report';
-    $('[data-do="export"]').disabled = true;
+    $('.mn-report-note').hidden = mode !== 'report';
+    if (exportButton) {
+      exportButton.hidden = mode !== 'report';
+      exportButton.disabled = true;
+    }
     $('.mn-scroll').innerHTML = '<p class="mn-empty">Đang tải dữ liệu kho…</p>';
     $('.mn-pages').replaceChildren();
     try {
@@ -142,12 +150,12 @@ function mount(root) {
       }
       rows = data.rows;
       $('.mn-scroll').innerHTML = rows.length
-        ? `<table class="mn-table mn-${mode}">${header(headings[mode])}<tbody>${rows.map(tableRow).join('')}</tbody>${mode==='report'?reportTotal(rows,data.total):''}</table>`
-        : `<p class="mn-empty">${mode==='stock' && !filters().search ? 'Kho chưa có hàng. Chọn Nhập kho hoặc Nhập Excel để bắt đầu.' : 'Không có dữ liệu phù hợp.'}</p>`;
+        ? `<table class="mn-table mn-${mode}">${header(manager ? headings[mode] : headings[mode].slice(0,-1))}<tbody>${rows.map(tableRow).join('')}</tbody>${mode==='report'?reportTotal(rows,data.total):''}</table>`
+        : `<p class="mn-empty">${manager && mode==='stock' && !filters().search ? 'Kho chưa có hàng. Chọn Nhập kho hoặc Nhập Excel để bắt đầu.' : 'Không có dữ liệu phù hợp.'}</p>`;
       const totalPages = Math.max(1,Math.ceil(data.total/pageSize));
       $('.mn-pages').innerHTML = `<span>${kg(data.total)} ${mode==='history'?'dòng':mode==='catalog'?'quy cách':'nhóm hàng'}</span>
         <div class="mn-actions">${button('prev','Trước',null,'secondary',page===0?'disabled':'')} Trang ${page+1} / ${totalPages} ${button('next','Sau',null,'secondary',page+1>=totalPages?'disabled':'')}</div>`;
-      $('[data-do="export"]').disabled = exporting || !rows.length;
+      if (exportButton) exportButton.disabled = exporting || !rows.length;
     } catch(e) {
       if (active() && request===id) {
         rows = [];
@@ -162,6 +170,8 @@ function mount(root) {
     const b = event.target.closest('[data-do]');
     if (!b || !active() || dialog) return;
     const action = b.dataset.do;
+    if (!manager && !['mode','prev','next','refresh'].includes(action)) return;
+    if (action === 'mode' && !canReadSouthMode(user, b.dataset.tab)) return;
     if (action==='export') {
       if (exporting) return;
       exporting = b.disabled = true;
@@ -191,7 +201,8 @@ function mount(root) {
   }
   root.addEventListener('click', onClick);
   $('.mn-search input').oninput = () => {
-    clearTimeout(timer); request++; page=0; $('[data-do="export"]').disabled=true;
+    clearTimeout(timer); request++; page=0;
+    if (exportButton) exportButton.disabled=true;
     timer = setTimeout(load,260);
   };
   $('.mn-dates').onchange = () => { page=0; void load(); };

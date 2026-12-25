@@ -1,21 +1,28 @@
 import { state } from '../state.js';
-import { isCloudActive, supabaseClient } from './supabase.js?v=20261224-linked-returns-v1';
+import { canManageSouth, canViewSouth, canReadSouthMode } from '../domain/south-access.js';
+import { isCloudActive, supabaseClient } from './supabase.js?v=20261225-south-view-v1';
 
 export function southAccess() {
-  return ['admin', 'accounting'].includes(state.currentUser?.role);
+  return canViewSouth(state.currentUser);
 }
 
 export async function southRpc(name, args) {
-  if (!southAccess()) throw new Error('Chỉ admin và kế toán được sử dụng Kho Miền Nam.');
+  const allowed = () => name === 'rpc_south_inventory_window'
+    ? canReadSouthMode(state.currentUser, args?.p_filters?.mode)
+    : name === 'rpc_south_inventory_post' && canManageSouth(state.currentUser);
+  if (!allowed()) throw new Error('Tài khoản này không có quyền thực hiện thao tác trong Kho Miền Nam.');
   const client = supabaseClient;
   const actor = state.currentUser;
   const epoch = state.retentionEpoch;
   if (!isCloudActive || !client) throw new Error('Hãy kết nối lại để sử dụng Kho Miền Nam.');
   const { data, error } = await client.rpc(name, args);
-  if (!southAccess() || client !== supabaseClient || actor !== state.currentUser || epoch !== state.retentionEpoch) {
+  if (!allowed() || client !== supabaseClient || actor !== state.currentUser || epoch !== state.retentionEpoch) {
     throw new Error('Phiên đăng nhập đã thay đổi. Hãy mở lại Kho Miền Nam.');
   }
   if (error) {
+    if (error.code === '42501' && actor.role === 'sale') {
+      window.dispatchEvent(new Event('south-access-denied'));
+    }
     const message = error.code === 'PGRST202' || error.code === '42883'
       ? 'Kho Miền Nam chưa được cài trên máy chủ. Cần cập nhật phiên bản 0147.'
       : error.code === '42501' ? 'Tài khoản này không có quyền sử dụng Kho Miền Nam.'

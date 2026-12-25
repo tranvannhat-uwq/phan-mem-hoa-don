@@ -1,24 +1,25 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { createListPagination } from './list-pagination.js?v=20261224-linked-returns-v1';
+import { createListPagination } from './list-pagination.js?v=20261225-south-view-v1';
 import { showToast, safeCreateIcons, isSameUser, getCompanyNameById, makeSelectSearchable } from '../utils.js';
-import { dbSaveUser, dbDeleteUser, isCloudActive, supabaseClient, fetchCloudData, clearSupabaseAuthStorage, getMaintenanceStatus, resetSupabaseEgressMetrics, resetAuthenticatedBusinessState } from '../services/supabase.js?v=20261224-linked-returns-v1';
-import { startRealtimeSync, stopRealtimeSync, resetRealtimeEventMetrics } from '../services/realtime.js?v=20261224-linked-returns-v1';
-import { renderAll, switchTab } from '../main.js?v=20261224-linked-returns-v1';
-import { populateManagedByDropdown } from './customers.js?v=20261224-linked-returns-v1';
+import { dbSaveUser, dbDeleteUser, isCloudActive, supabaseClient, fetchCloudData, clearSupabaseAuthStorage, getMaintenanceStatus, resetSupabaseEgressMetrics, resetAuthenticatedBusinessState } from '../services/supabase.js?v=20261225-south-view-v1';
+import { startRealtimeSync, stopRealtimeSync, resetRealtimeEventMetrics } from '../services/realtime.js?v=20261225-south-view-v1';
+import { renderAll, switchTab } from '../main.js?v=20261225-south-view-v1';
+import { populateManagedByDropdown } from './customers.js?v=20261225-south-view-v1';
 import {
   LOGIN_ERROR,
   classifySupabaseError,
   loginErrorMessage,
   validateProfileRows
 } from '../domain/auth-profile.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261224-linked-returns-v1';
-import { resetSouthInventory } from './south-inventory.js?v=20261224-linked-returns-v1';
-import { resetInventoryPanel } from './inventory.js?v=20261224-linked-returns-v1';
-import { resetInvoiceBuilder, resetInvoiceLookupSession } from './invoice.js?v=20261224-linked-returns-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261225-south-view-v1';
+import { resetSouthInventory } from './south-inventory.js?v=20261225-south-view-v1';
+import { resetInventoryPanel } from './inventory.js?v=20261225-south-view-v1';
+import { resetInvoiceBuilder, resetInvoiceLookupSession } from './invoice.js?v=20261225-south-view-v1';
 import {canViewDashboard} from '../domain/dashboard-access.js';
-import {clearDashboardView} from './dashboard.js?v=20261224-linked-returns-v1';
-import {resetSystemStatus} from './system-status.js?v=20261224-linked-returns-v1';
+import { canViewSouth } from '../domain/south-access.js';
+import {clearDashboardView} from './dashboard.js?v=20261225-south-view-v1';
+import {resetSystemStatus} from './system-status.js?v=20261225-south-view-v1';
 
 const usersPager = createListPagination('users-pagination');
 
@@ -76,6 +77,7 @@ export function renderUsersTable() {
         <td>
           <span style="color: ${roleColor}; font-weight: 500;">${roleText}</span>
           ${u.role==='accounting'?`<small class="user-dashboard-permission-status">Tổng quan: ${canViewDashboard(u)?'Được xem':'Không được xem'}</small>`:''}
+          ${u.role === 'sale' && !u.isExternal ? `<small class="user-dashboard-permission-status">Kho Miền Nam · ${canViewSouth(u) ? 'Chỉ xem' : 'Không được xem'}</small>` : ''}
         </td>
         <td style="font-size: 0.8rem; color: var(--text-secondary); overflow-wrap: anywhere;">${compName}</td>
         <td style="text-align: center;">
@@ -125,6 +127,8 @@ export function openUserModal(userId = '') {
   form.reset();
   const dashboardAccess=document.getElementById('user-can-view-dashboard');
   if(dashboardAccess)dashboardAccess.checked=true;
+  const southCheckbox = document.getElementById('user-can-view-south-inventory');
+  if (southCheckbox) southCheckbox.checked = false;
   
   const compSelect = document.getElementById('user-company');
   if (compSelect && state.companies && state.companies.length > 0) {
@@ -156,6 +160,7 @@ export function openUserModal(userId = '') {
       document.getElementById('user-displayname').value = user.displayName;
       if (roleSelect) roleSelect.value = user.role;
       if(dashboardAccess)dashboardAccess.checked=user.canViewDashboard!==false;
+      if (southCheckbox) southCheckbox.checked = user.role === 'sale' && canViewSouth(user);
       if (compSelect) compSelect.value = user.companyId || user.company_id || 'ABS_NORTH';
       
       const isExt = user.isExternal || false;
@@ -178,12 +183,15 @@ export function openUserModal(userId = '') {
       }
     }
   }
-  syncUserDashboardAccessField();
+  syncUserAccessFields();
 }
 
-function syncUserDashboardAccessField() {
+function syncUserAccessFields() {
   const group=document.getElementById('user-dashboard-access-group');
   if(group)group.hidden=document.getElementById('user-role')?.value!=='accounting';
+  const southGroup = document.getElementById('user-south-access-group');
+  if (southGroup) southGroup.hidden = document.getElementById('user-role')?.value !== 'sale'
+    || document.getElementById('user-is-external')?.value === 'true';
 }
 
 export function closeUserModal() {
@@ -312,6 +320,8 @@ export async function saveUser() {
   }
   
   user.canViewDashboard=document.getElementById('user-can-view-dashboard')?.checked!==false;
+  user.canViewSouthInventory = user.role === 'sale' && !isExternal
+    && document.getElementById('user-can-view-south-inventory')?.checked === true;
   const saved = await dbSaveUser(user, { initialPassword });
   if (saved) {
     user.isActive = true;
@@ -464,6 +474,7 @@ function broadcastMaintenanceStatus(userId, status) {
       project: maintenanceProjectKey(), userId,
       enabled: status.enabled === true,
       ...(typeof status.dashboardAccess==='boolean'?{dashboardAccess:status.dashboardAccess}:{}),
+      ...(typeof status.southAccess === 'boolean' ? {southAccess: status.southAccess} : {}),
       message: String(status.message || ''),
       updatedAt: status.updatedAt || null
     });
@@ -519,6 +530,7 @@ async function enforceMaintenanceForActiveEmployee({ force = false } = {}) {
       const status = await getMaintenanceStatus();
       if (!isCurrentMaintenanceSession(userId, generation)) return;
       applyDashboardAccessStatus(status);
+      applySouthAccessStatus(status);
       broadcastMaintenanceStatus(userId, status);
       await applyMaintenanceStatus(status, userId, generation);
     };
@@ -565,6 +577,7 @@ export function startMaintenanceMonitor() {
           || !state.currentUser || currentMaintenanceUserId() !== expectedUserId
           || state.currentUser.role === 'admin') return;
       applyDashboardAccessStatus(data);
+      applySouthAccessStatus(data);
       if (data.enabled === true) {
         void applyMaintenanceStatus({ enabled: true, message: data.message, updatedAt: data.updatedAt },
           expectedUserId, maintenanceMonitorGeneration);
@@ -624,10 +637,20 @@ function applyDashboardAccessStatus(status) {
   applyUserPermissions(user);
 }
 
+function applySouthAccessStatus(status) {
+  const user = state.currentUser;
+  if (user?.role !== 'sale' || typeof status.southAccess !== 'boolean'
+      || user.canViewSouthInventory === status.southAccess) return;
+  user.canViewSouthInventory = status.southAccess;
+  const listed = state.users.find(item => item.id === user.id);
+  if (listed) listed.canViewSouthInventory = status.southAccess;
+  applyUserPermissions(user, { refreshOnly: true });
+}
+
 export async function loadAuthenticatedProfile(authUserId) {
   const { data: profileRows, error: profileError } = await supabaseClient
     .from('profiles')
-    .select('id,auth_user_id,username,display_name,role,company_id,is_external,is_active,can_view_dashboard')
+    .select('id,auth_user_id,username,display_name,role,company_id,is_external,is_active,can_view_dashboard,can_view_south_inventory')
     .eq('auth_user_id', authUserId)
     .limit(2);
 
@@ -728,6 +751,7 @@ export async function handleLogin(e) {
       companyId: profile.company_id || 'ABS_NORTH',
       isExternal: profile.is_external === true,
       canViewDashboard: profile.can_view_dashboard !== false,
+      canViewSouthInventory: profile.can_view_south_inventory === true,
       isActive: profile.is_active !== false
     };
     const maintenance = await withAuthTimeout(getMaintenanceStatus());
@@ -831,7 +855,7 @@ export function showLoginGate() {
   if (logoutBtn) logoutBtn.style.display = 'none';
 }
 
-export function applyUserPermissions(user) {
+export function applyUserPermissions(user, { refreshOnly = false } = {}) {
   if (!user) return;
   const dashboardPanel=document.getElementById('dashboard-panel');
   if(dashboardPanel)dashboardPanel.hidden=!canViewDashboard(user);
@@ -860,7 +884,7 @@ export function applyUserPermissions(user) {
       allowed = target !== 'settings-panel' && target !== 'users-panel';
     }
     if (target === 'system-status-panel') allowed = role === 'admin';
-    if (target === 'south-inventory-panel') allowed = role === 'admin' || role === 'accounting';
+    if (target === 'south-inventory-panel') allowed = canViewSouth(user);
     if (target === 'independent-returns-panel') allowed = role === 'admin' || role === 'accounting';
     if (target === 'dashboard-panel') allowed = canViewDashboard(user);
     navItem.style.removeProperty('display');
@@ -899,6 +923,11 @@ export function applyUserPermissions(user) {
     }
   });
 
+  if (!canViewSouth(user)) {
+    resetSouthInventory();
+    if (state.currentTab === 'south-inventory-panel') switchTab('invoice-panel');
+  }
+  if (refreshOnly) return;
   if (role === 'sale') {
     switchTab('invoice-panel');
   }
@@ -980,8 +1009,8 @@ export function applyUserPermissions(user) {
 }
 
 export function setupUserManagement() {
-  document.getElementById('user-role')?.addEventListener('change',syncUserDashboardAccessField);
-  document.getElementById('user-is-external')?.addEventListener('change',()=>queueMicrotask(syncUserDashboardAccessField));
+  document.getElementById('user-role')?.addEventListener('change',syncUserAccessFields);
+  window.addEventListener('south-access-denied', () => applySouthAccessStatus({ southAccess: false }));
   window.addEventListener('dashboard-access-denied',()=>{if(state.currentUser)applyUserPermissions(state.currentUser);});
   const addBtn = document.getElementById('btn-open-add-user-modal');
   const closeBtn = document.getElementById('btn-close-user-modal');
@@ -1034,6 +1063,7 @@ export function setupUserManagement() {
         }
         if (roleSelect) roleSelect.disabled = false;
       }
+      syncUserAccessFields();
     });
   }
 

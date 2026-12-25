@@ -1,32 +1,33 @@
 import { state } from './state.js';
 import {canViewDashboard} from './domain/dashboard-access.js';
-import {renderSystemStatus} from './components/system-status.js?v=20261224-linked-returns-v1';
+import { canViewSouth } from './domain/south-access.js';
+import {renderSystemStatus} from './components/system-status.js?v=20261225-south-view-v1';
 import { withAuthTimeout } from './domain/auth-timeout.js';
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from './config.js';
-import { connectSupabase, disconnectSupabase, retrySupabaseConnection, syncLocalToCloud, isCloudActive, supabaseClient, loadLocalStorageBackup, backfillMultiCompanyAndRevenueData, clearSupabaseAuthStorage, fetchCloudData, getMaintenanceStatus, setMaintenanceMode, resetAuthenticatedBusinessState, getSupabaseEgressSnapshot, resetSupabaseEgressMetrics } from './services/supabase.js?v=20261224-linked-returns-v1';
-import { setupBackupRestoreListeners } from './services/backup.js?v=20261224-linked-returns-v1';
-import { updateDashboardStats, setupDashboardFilters, setupDashboardQuickActions, invalidateDashboardPayloadCache } from './components/dashboard.js?v=20261224-linked-returns-v1';
-import { renderProductsTable, setupExcelImportAndTemplate, setupProductManagement } from './components/products.js?v=20261224-linked-returns-v1';
-import { renderCustomersTable, setupCustomerManagement, populateManagedByDropdown } from './components/customers.js?v=20261224-linked-returns-v1';
-import { renderInvoiceTable, setupInvoiceCreator, refreshInvoiceServerClock, resetInvoiceBuilder, resetInvoiceCustomer } from './components/invoice.js?v=20261224-linked-returns-v1';
-import { renderPricelistsTable, setupPricelistManagement, populatePricelistsDropdowns } from './components/pricelists.js?v=20261224-linked-returns-v1';
-import { renderUsersTable, setupUserManagement, handleLogin, handleLogout, showLoginGate, applyUserPermissions, populateCustomerEmployeeFilter, loadAuthenticatedProfile, clearAuthenticatedSessionState, startMaintenanceMonitor, noteMaintenanceStatusCheck } from './components/users.js?v=20261224-linked-returns-v1';
-import { setupHistoryPanel, renderHistoryOrders } from './components/history.js?v=20261224-linked-returns-v1';
-import { renderBrandsTable, setupBrandsPanel } from './components/brands.js?v=20261224-linked-returns-v1';
-import { setupSoQuyPanel, renderSoQuyTable, getCashbookDateWindow } from './components/so_quy.js?v=20261224-linked-returns-v1';
-import { renderSuppliersTable, setupSupplierManagement, populateSupplierDatalist } from './components/suppliers.js?v=20261224-linked-returns-v1';
-import { renderGoodsPanel, setupGoodsPanel } from './components/goods.js?v=20261224-linked-returns-v1';
-import { renderSouthInventory, resetSouthInventory } from './components/south-inventory.js?v=20261224-linked-returns-v1';
-import { renderInventoryPanel } from './components/inventory.js?v=20261224-linked-returns-v1';
-import { setupReportsPanel, renderDebtReport, renderReturnsReport, renderEmployeeBusinessReport, invalidateEmployeeBusinessReportCache } from './components/reports.js?v=20261224-linked-returns-v1';
+import { connectSupabase, disconnectSupabase, retrySupabaseConnection, syncLocalToCloud, isCloudActive, supabaseClient, loadLocalStorageBackup, backfillMultiCompanyAndRevenueData, clearSupabaseAuthStorage, fetchCloudData, getMaintenanceStatus, setMaintenanceMode, resetAuthenticatedBusinessState, getSupabaseEgressSnapshot, resetSupabaseEgressMetrics } from './services/supabase.js?v=20261225-south-view-v1';
+import { setupBackupRestoreListeners } from './services/backup.js?v=20261225-south-view-v1';
+import { updateDashboardStats, setupDashboardFilters, setupDashboardQuickActions, invalidateDashboardPayloadCache } from './components/dashboard.js?v=20261225-south-view-v1';
+import { renderProductsTable, setupExcelImportAndTemplate, setupProductManagement } from './components/products.js?v=20261225-south-view-v1';
+import { renderCustomersTable, setupCustomerManagement, populateManagedByDropdown } from './components/customers.js?v=20261225-south-view-v1';
+import { renderInvoiceTable, setupInvoiceCreator, refreshInvoiceServerClock, resetInvoiceBuilder, resetInvoiceCustomer } from './components/invoice.js?v=20261225-south-view-v1';
+import { renderPricelistsTable, setupPricelistManagement, populatePricelistsDropdowns } from './components/pricelists.js?v=20261225-south-view-v1';
+import { renderUsersTable, setupUserManagement, handleLogin, handleLogout, showLoginGate, applyUserPermissions, populateCustomerEmployeeFilter, loadAuthenticatedProfile, clearAuthenticatedSessionState, startMaintenanceMonitor, noteMaintenanceStatusCheck } from './components/users.js?v=20261225-south-view-v1';
+import { setupHistoryPanel, renderHistoryOrders } from './components/history.js?v=20261225-south-view-v1';
+import { renderBrandsTable, setupBrandsPanel } from './components/brands.js?v=20261225-south-view-v1';
+import { setupSoQuyPanel, renderSoQuyTable, getCashbookDateWindow } from './components/so_quy.js?v=20261225-south-view-v1';
+import { renderSuppliersTable, setupSupplierManagement, populateSupplierDatalist } from './components/suppliers.js?v=20261225-south-view-v1';
+import { renderGoodsPanel, setupGoodsPanel } from './components/goods.js?v=20261225-south-view-v1';
+import { renderSouthInventory, resetSouthInventory } from './components/south-inventory.js?v=20261225-south-view-v1';
+import { renderInventoryPanel } from './components/inventory.js?v=20261225-south-view-v1';
+import { setupReportsPanel, renderDebtReport, renderReturnsReport, renderEmployeeBusinessReport, invalidateEmployeeBusinessReportCache } from './components/reports.js?v=20261225-south-view-v1';
 import { showToast, safeCreateIcons, updateDbStatusUI } from './utils.js';
-import { startRealtimeSync, stopRealtimeSync, getRealtimeEventMetricsSnapshot, resetRealtimeEventMetrics } from './services/realtime.js?v=20261224-linked-returns-v1';
-import { setupActivityLog, renderActivityLog } from './components/activity-log.js?v=20261224-linked-returns-v1';
-import { setupRetentionSettings, renderRetentionSettings } from './components/data-retention.js?v=20261224-linked-returns-v1';
-import { renderRetentionReview } from './components/retention-review.js?v=20261224-linked-returns-v1';
-import { setupDealerSupport, renderDealerSupportSettings } from './components/dealer-support.js?v=20261224-linked-returns-v1';
-import { setupIndependentReturns, renderIndependentReturns } from './components/independent-returns.js?v=20261224-linked-returns-v1';
-import { syncRetentionState } from './services/supabase.js?v=20261224-linked-returns-v1';
+import { startRealtimeSync, stopRealtimeSync, getRealtimeEventMetricsSnapshot, resetRealtimeEventMetrics } from './services/realtime.js?v=20261225-south-view-v1';
+import { setupActivityLog, renderActivityLog } from './components/activity-log.js?v=20261225-south-view-v1';
+import { setupRetentionSettings, renderRetentionSettings } from './components/data-retention.js?v=20261225-south-view-v1';
+import { renderRetentionReview } from './components/retention-review.js?v=20261225-south-view-v1';
+import { setupDealerSupport, renderDealerSupportSettings } from './components/dealer-support.js?v=20261225-south-view-v1';
+import { setupIndependentReturns, renderIndependentReturns } from './components/independent-returns.js?v=20261225-south-view-v1';
+import { syncRetentionState } from './services/supabase.js?v=20261225-south-view-v1';
 
 if (typeof window !== 'undefined') {
   window.billingEgressMetrics = Object.freeze({
@@ -354,7 +355,8 @@ export function switchTab(panelId) {
   if (state.currentUser?.role === 'sale' && ['products-panel', 'pricelists-panel'].includes(panelId)) {
     panelId = 'invoice-panel';
   }
-  if (['inventory-panel', 'south-inventory-panel'].includes(panelId) && !['admin', 'accounting'].includes(state.currentUser?.role)) {
+  if (panelId === 'south-inventory-panel' && !canViewSouth(state.currentUser)) panelId = 'invoice-panel';
+  if (panelId === 'inventory-panel' && !['admin', 'accounting'].includes(state.currentUser?.role)) {
     panelId = 'invoice-panel';
   }
   if (panelId === 'independent-returns-panel' && !['admin', 'accounting'].includes(state.currentUser?.role)) {
@@ -875,6 +877,7 @@ async function initApp() {
           companyId: profile.company_id || 'ABS_NORTH',
           isExternal: profile.is_external === true,
           canViewDashboard: profile.can_view_dashboard !== false,
+          canViewSouthInventory: profile.can_view_south_inventory === true,
           isActive: profile.is_active === true
         };
         const maintenance = await withAuthTimeout(getMaintenanceStatus());
