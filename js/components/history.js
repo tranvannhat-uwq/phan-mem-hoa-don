@@ -1310,10 +1310,10 @@ export function renderHistoryOrders({ reuseFiltered = false } = {}) {
             </div>
             
             <div class="order-actions" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(75px, 1fr)); gap: 0.35rem;">
-              ${historyReturnButton(order, true)}
               <button class="btn btn-indigo btn-sm flex items-center justify-center gap-1 history-print-btn" data-id="${order.id}">
                 <i data-lucide="printer" style="width: 13px; height: 13px;"></i> In
               </button>
+              ${historyReturnButton(order, true)}
               <button class="btn btn-secondary btn-sm flex items-center justify-center gap-1 history-copy-btn" data-id="${order.id}" title="Sao chép thành đơn mới">
                 <i data-lucide="copy" style="width: 13px; height: 13px;"></i> Sao chép
               </button>
