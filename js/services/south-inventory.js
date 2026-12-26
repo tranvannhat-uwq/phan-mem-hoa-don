@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { canManageSouth, canViewSouth, canReadSouthMode } from '../domain/south-access.js';
-import { isCloudActive, supabaseClient } from './supabase.js?v=20261226-brand-v2';
+import { isCloudActive, supabaseClient } from './supabase.js?v=20261226-south-min-v1';
 
 export function southAccess() {
   return canViewSouth(state.currentUser);
@@ -9,7 +9,7 @@ export function southAccess() {
 export async function southRpc(name, args) {
   const allowed = () => name === 'rpc_south_inventory_window'
     ? canReadSouthMode(state.currentUser, args?.p_filters?.mode)
-    : name === 'rpc_south_inventory_post' && canManageSouth(state.currentUser);
+    : ['rpc_south_inventory_post','rpc_south_set_minimums'].includes(name) && canManageSouth(state.currentUser);
   if (!allowed()) throw new Error('Tài khoản này không có quyền thực hiện thao tác trong Kho Miền Nam.');
   const client = supabaseClient;
   const actor = state.currentUser;
@@ -49,4 +49,9 @@ export async function saveSouth(input) {
   const data = await southRpc('rpc_south_inventory_post', { p_input: input });
   if (!data.id || data.lines !== input.items.length) throw new Error('Chưa xác minh được phiếu đã lưu.');
   return data;
+}
+
+export async function saveSouthMinimums(items) {
+  const data = await southRpc('rpc_south_set_minimums', { p_items: items });
+  if (data.saved !== items.length) throw new Error('Chưa xác minh được mức đã lưu. Hãy làm mới kho để kiểm tra.');
 }

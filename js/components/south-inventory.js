@@ -1,11 +1,11 @@
-import { setupInputPicker } from './input-picker.js?v=20261226-brand-v2';
+import { setupInputPicker } from './input-picker.js?v=20261226-south-min-v1';
 import { state } from '../state.js';
 import { canManageSouth, canReadSouthMode } from '../domain/south-access.js';
 import { safeCreateIcons, showToast } from '../utils.js';
-import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261226-brand-v2';
-import { southAccess, readSouth, saveSouth } from '../services/south-inventory.js?v=20261226-brand-v2';
-import { southCatalog, southPages, southPreview } from '../domain/south-statement.js?v=20261226-brand-v2';
-import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261226-brand-v2';
+import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261226-south-min-v1';
+import { southAccess, readSouth, saveSouth, saveSouthMinimums } from '../services/south-inventory.js?v=20261226-south-min-v1';
+import { southCatalog, southPages, southPreview, southStockStatus, parseSouthMinimum } from '../domain/south-statement.js?v=20261226-south-min-v1';
+import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261226-south-min-v1';
 
 const kinds = {receipt:'Nhập kho', issue:'Xuất kho', count:'Kiểm kê', opening:'Tồn ban đầu'};
 const help = {
@@ -15,7 +15,7 @@ const help = {
 };
 const modes = {stock:'Tồn kho', catalog:'Quy cách', history:'Lịch sử', report:'Báo cáo nhập xuất tồn'};
 const headings = {
-  stock:['Mã nhóm','Tên nhóm','Tồn (kg)','Cập nhật','Lập phiếu'],
+  stock:['Mã nhóm','Tên nhóm','Tồn (kg)','Tối thiểu (kg)','Trạng thái','Cập nhật','Lập phiếu'],
   catalog:['Mã sản phẩm','Tên sản phẩm','Đơn vị','Kg / đơn vị','Nhóm tồn kho','Lập phiếu'],
   history:['Ngày ghi sổ','Loại phiếu','Nhóm hàng / Quy cách','Trước (kg)','Thay đổi (kg)','Sau (kg)','Người ghi / Ghi chú'],
   report:['Mã nhóm','Tên nhóm','Đầu kỳ','Nhập','Xuất','Điều chỉnh','Cuối kỳ']
@@ -26,6 +26,11 @@ const button = (action, label, symbol, style='secondary', attrs='') =>
   `<button type="button" data-do="${action}" class="btn btn-${style}" ${attrs}>${symbol ? icon(symbol) : ''}${label}</button>`;
 const fmt = new Intl.NumberFormat('vi-VN', {maximumFractionDigits:4});
 const kg = n => fmt.format(n);
+const stockLabels = {negative:'Tồn âm',empty:'Hết hàng',low:'Sắp hết',ok:'Đủ hàng',unset:'Chưa đặt mức'};
+function stockBadge(row) {
+  const status = southStockStatus(row);
+  return `<span class="mn-badge mn-badge-${status}">${stockLabels[status]}</span>`;
+}
 function packDetail(group, pack, measure = pack) {
   if (pack.code === group) return `<small>Cân trực tiếp · ${kg(pack.quantity)} kg</small>`;
   return `<small>${esc(pack.code)} · ${kg(pack.quantity)} ${esc(measure.unit)} × ${kg(measure.factor)} kg = ${kg(pack.quantity * measure.factor)} kg</small>`;
@@ -89,12 +94,20 @@ function mount(root) {
       </div>
       <div class="mn-filters mn-bar">
         <label class="mn-search">${icon('search')}<input class="form-control" type="search" maxlength="160" aria-label="Tìm mã hoặc tên hàng" placeholder="Tìm mã hoặc tên hàng"></label>
+        <select class="mn-status-filter form-control" aria-label="Lọc theo tình trạng tồn kho">
+          <option value="all">Tất cả trạng thái</option>
+          <option value="attention">Cần bổ sung</option>
+          <option value="low">Sắp hết</option>
+          <option value="empty">Hết hàng</option>
+          <option value="negative">Tồn âm</option>
+        </select>
         <div class="mn-dates">
           <label>Từ ngày<input class="form-control" type="date" name="from" value="${today.slice(0,8)}01"></label>
           <label>Đến ngày<input class="form-control" type="date" name="to" value="${today}"></label>
         </div>
-        <div class="mn-actions">${button('refresh','Làm mới','refresh-cw')}${manager ? button('export','Xuất Excel','download','primary','hidden') : ''}</div>
+        <div class="mn-actions">${manager ? button('minimums','Mức tồn tối thiểu','sliders-horizontal') : ''}${button('refresh','Làm mới','refresh-cw')}${manager ? button('export','Xuất Excel','download','primary','hidden') : ''}</div>
       </div>
+      <div class="mn-alert-summary" role="status" hidden></div>
       <p class="mn-report-note">Đơn vị kg. Tồn đầu kỳ bao gồm số dư khởi tạo. Điều chỉnh là chênh lệch khi kiểm kê.</p>
       <div class="mn-error" role="alert" hidden></div>
       <div class="mn-scroll" aria-live="polite"></div>
@@ -103,9 +116,13 @@ function mount(root) {
 
   const clearError = () => { $('.mn-error').hidden = true; };
   const exportButton = $('[data-do="export"]');
+  const minimumButton = $('[data-do="minimums"]');
+  const statusFilter = $('.mn-status-filter');
+  const alertSummary = $('.mn-alert-summary');
   const fail = e => { $('.mn-error').textContent = textError(e); $('.mn-error').hidden = false; };
   const filters = () => {
     const f = {mode, search:$('.mn-search input').value.trim()};
+    if (mode==='stock') f.stockStatus = statusFilter.value;
     if (['report','history'].includes(mode)) {
       f.from = $('[name="from"]').value;
       f.to = $('[name="to"]').value;
@@ -116,7 +133,9 @@ function mount(root) {
   const quick = i => !manager ? '' : `<td><div class="mn-quick">${button('receipt','Nhập',null,'secondary',`data-index="${i}"`)}${button('issue','Xuất',null,'secondary',`data-index="${i}"`)}${mode==='stock'?button('count','Kiểm kê',null,'secondary',`data-index="${i}"`):''}</div></td>`;
   function tableRow(r,i) {
     const product = `<td><strong>${esc(r.code)}</strong></td><td>${esc(r.name)}</td>`;
-    if (mode === 'stock') return `<tr>${product}${amount(r.quantity)}<td>${time.format(new Date(r.updatedAt))}</td>${quick(i)}</tr>`;
+    if (mode === 'stock') return `<tr>${product}${amount(r.quantity)}
+      ${r.minimum ? amount(r.minimum) : '<td class="mn-n">—</td>'}
+      <td>${stockBadge(r)}</td><td>${time.format(new Date(r.updatedAt))}</td>${quick(i)}</tr>`;
     if (mode === 'catalog') return `<tr>${product}<td>${esc(r.unit)}</td>${amount(r.factor)}<td>${esc(r.groupCode)}<small>${esc(r.groupName)}</small></td>${quick(i)}</tr>`;
     if (mode === 'report') return `<tr>${product}${[r.opening,r.receipts,r.issues,r.adjustment,r.closing].map((n,j)=>amount(n,j===3)).join('')}</tr>`;
     return `<tr><td>${time.format(new Date(r.createdAt))}<small title="${esc(r.documentId)}">#${esc(r.documentId.slice(0,8))}</small></td>
@@ -133,6 +152,9 @@ function mount(root) {
     $('.mn-dates').hidden = !['history','report'].includes(mode);
     $('.mn-search input').placeholder = mode==='history' ? 'Tìm mã đơn, mã hàng hoặc tên hàng' : 'Tìm mã hoặc tên hàng';
     $('.mn-report-note').hidden = mode !== 'report';
+    statusFilter.hidden = mode !== 'stock';
+    if (minimumButton) minimumButton.hidden = mode !== 'stock';
+    alertSummary.hidden = true;
     if (exportButton) {
       exportButton.hidden = mode !== 'report';
       exportButton.disabled = true;
@@ -144,14 +166,22 @@ function mount(root) {
       if (!active() || request !== id) return;
       if (page && !data.rows.length) { page=0; return load(); }
       if (data.summary) {
-        const {products,variants,totalKg,outOfStock,negativeGroups=0} = data.summary;
-        $('.mn-stats').innerHTML = [['Tổng tồn hiện tại',kg(totalKg)+' kg',totalKg<0],['Nhóm hàng',kg(products)],['Mã quy cách',kg(variants)],['Hết hàng / Tồn âm',kg(outOfStock)+' / '+kg(negativeGroups),negativeGroups>0]]
+        const {products,variants,totalKg,outOfStock,negativeGroups=0,lowStock=0,configured=0} = data.summary;
+        const attention = lowStock + outOfStock + negativeGroups;
+        $('.mn-stats').innerHTML = [['Tổng tồn hiện tại',kg(totalKg)+' kg',totalKg<0],['Nhóm hàng',kg(products)],['Mã quy cách',kg(variants)],['Sắp hết',kg(lowStock),lowStock>0],['Hết hàng / Tồn âm',kg(outOfStock)+' / '+kg(negativeGroups),outOfStock+negativeGroups>0]]
           .map(([label,num,warning])=>`<div><span>${label}</span><strong class="${warning?'mn-minus':''}">${num}</strong></div>`).join('');
+        if (mode==='stock' && products && (attention || (manager && configured<products))) {
+          const setup = manager && configured<products ? `${kg(products-configured)} nhóm chưa đặt mức tối thiểu.` : '';
+          alertSummary.hidden = false;
+          alertSummary.classList.toggle('mn-needs-stock',attention>0);
+          alertSummary.innerHTML = `<span>${attention ? `<strong>${kg(attention)} nhóm cần bổ sung trong toàn kho.</strong> ` : ''}${setup}</span>
+            ${attention ? button('attention','Xem nhóm cần bổ sung','list-filter') : button('minimums','Đặt mức','sliders-horizontal')}`;
+        }
       }
       rows = data.rows;
       $('.mn-scroll').innerHTML = rows.length
         ? `<table class="mn-table mn-${mode}">${header(manager ? headings[mode] : headings[mode].slice(0,-1))}<tbody>${rows.map(tableRow).join('')}</tbody>${mode==='report'?reportTotal(rows,data.total):''}</table>`
-        : `<p class="mn-empty">${manager && mode==='stock' && !filters().search ? 'Kho chưa có hàng. Chọn Nhập kho hoặc Nhập Excel để bắt đầu.' : 'Không có dữ liệu phù hợp.'}</p>`;
+        : `<p class="mn-empty">${manager && mode==='stock' && data.summary?.products===0 ? 'Kho chưa có hàng. Chọn Nhập kho hoặc Nhập Excel để bắt đầu.' : 'Không có dữ liệu phù hợp.'}</p>`;
       const totalPages = Math.max(1,Math.ceil(data.total/pageSize));
       $('.mn-pages').innerHTML = `<span>${kg(data.total)} ${mode==='history'?'dòng':mode==='catalog'?'quy cách':'nhóm hàng'}</span>
         <div class="mn-actions">${button('prev','Trước',null,'secondary',page===0?'disabled':'')} Trang ${page+1} / ${totalPages} ${button('next','Sau',null,'secondary',page+1>=totalPages?'disabled':'')}</div>`;
@@ -170,8 +200,16 @@ function mount(root) {
     const b = event.target.closest('[data-do]');
     if (!b || !active() || dialog) return;
     const action = b.dataset.do;
-    if (!manager && !['mode','prev','next','refresh'].includes(action)) return;
+    if (!manager && !['mode','prev','next','refresh','attention'].includes(action)) return;
     if (action === 'mode' && !canReadSouthMode(user, b.dataset.tab)) return;
+    if (action==='minimums') {
+      dialog = openMinimums(active, saved=>{
+        dialog=null;
+        if (active() && saved) { page=0; void load(); }
+      });
+      return;
+    }
+    if (action==='attention') { statusFilter.value='attention'; $('.mn-search input').value=''; }
     if (action==='export') {
       if (exporting) return;
       exporting = b.disabled = true;
@@ -190,16 +228,17 @@ function mount(root) {
         dialog = null;
         if (success && active()) {
           $('.mn-search input').value = '';
-          mode='stock'; page=0; void load();
+          mode='stock'; statusFilter.value='all'; page=0; void load();
         }
       });
       return;
     }
-    if (action==='mode') { mode=b.dataset.tab; $('.mn-search input').value=''; }
+    if (action==='mode') { mode=b.dataset.tab; statusFilter.value='all'; $('.mn-search input').value=''; }
     page = action==='prev' ? page-1 : action==='next' ? page+1 : 0;
     void load();
   }
   root.addEventListener('click', onClick);
+  statusFilter.onchange = () => { page=0; void load(); };
   $('.mn-search input').oninput = () => {
     clearTimeout(timer); request++; page=0;
     if (exportButton) exportButton.disabled=true;
@@ -213,6 +252,117 @@ function mount(root) {
     root.removeEventListener('click',onClick);
     root.replaceChildren();
   }};
+}
+
+function openMinimums(active, done) {
+  const d = document.createElement('dialog');
+  d.className = 'mn-dialog mn-minimums';
+  d.setAttribute('aria-labelledby','mn-min-title');
+  d.innerHTML = `
+    <header class="mn-bar"><div class="mn-title">${icon('sliders-horizontal')}
+      <div><h2 id="mn-min-title">Mức tồn tối thiểu</h2><p>Kho Miền Nam · Đơn vị kg</p></div>
+    </div>${button('close','Đóng','x')}</header>
+    <div class="mn-body">
+      <p class="mn-hint">Cảnh báo khi tồn kho bằng hoặc thấp hơn mức đã đặt. Nhập 0 để tắt cảnh báo sắp hết. Tồn âm và hết hàng luôn được hiển thị.</p>
+      <div class="mn-actions mn-bulk" hidden>
+        <label>Mức chung (kg)<input class="form-control" name="bulk" inputmode="decimal" placeholder="Ví dụ 50"></label>
+        ${button('fill','Điền cho tất cả','copy')}
+      </div>
+      <div class="mn-min-list">Đang tải danh sách nhóm hàng…</div>
+    </div>
+    <footer class="mn-bar"><div class="mn-error" role="alert" hidden></div>
+      <span class="mn-hint" role="status"></span>${button('save','Lưu mức tối thiểu','check','primary','disabled')}
+    </footer>`;
+  document.body.append(d);
+  const alive = () => active() && d.isConnected;
+  const $ = s => d.querySelector(s);
+  const save = $('[data-do="save"]'), error = $('.mn-error');
+  const notice = $('footer span');
+  let groups = [], inputs = [], busy = false;
+  function close(saved) {
+    d.close();
+    d.remove();
+    done(saved);
+  }
+  function showError(e) { error.hidden=false; error.textContent=textError(e); }
+  function changes() {
+    const items = [];
+    inputs.forEach((input,i)=>{
+      const {code,minimum:expected} = groups[i];
+      const minimum = parseSouthMinimum(input.value);
+      if (minimum!==expected) items.push({code,expected,minimum});
+    });
+    return items;
+  }
+  function update() {
+    error.hidden=true;
+    let invalid = false;
+    inputs.forEach((input,i)=>{
+      const cell=input.closest('tr').lastElementChild;
+      try {
+        const minimum=parseSouthMinimum(input.value);
+        input.removeAttribute('aria-invalid');
+        cell.innerHTML=stockBadge({quantity:groups[i].quantity,minimum});
+      } catch {
+        invalid=true;
+        input.setAttribute('aria-invalid','true');
+        cell.textContent='Kiểm tra số kg';
+      }
+    });
+    const count = invalid ? 0 : changes().length;
+    save.disabled=!count;
+    notice.textContent=invalid ? 'Nhập số kg không âm, tối đa 4 chữ số thập phân.' :
+      count ? `Đã thay đổi ${count} / ${groups.length} nhóm` : 'Chỉnh mức cảnh báo không làm thay đổi số tồn.';
+  }
+  async function init() {
+    try {
+      const data = await southPages(readSouth,{mode:'stock'});
+      if (!alive()) return;
+      groups=data.rows;
+      if (!groups.length) { $('.mn-min-list').textContent='Kho chưa có nhóm hàng.'; return; }
+      if (groups.some(r=>!Number.isFinite(r.minimum))) throw new Error('Máy chủ chưa trả về mức tối thiểu. Hãy tải lại trang.');
+      $('.mn-min-list').innerHTML=`<table class="mn-table">${header(['Nhóm hàng','Tồn (kg)','Tối thiểu (kg)','Trạng thái'])}
+        <tbody>${groups.map(r=>`<tr><td><strong>${esc(r.code)}</strong><small>${esc(r.name)}</small></td>
+          ${amount(r.quantity)}<td><input class="form-control" inputmode="decimal" aria-label="Mức tối thiểu ${esc(r.code)} (kg)" value="${String(r.minimum).replace('.',',')}"></td>
+          <td>${stockBadge(r)}</td></tr>`).join('')}</tbody></table>`;
+      inputs=[...d.querySelectorAll('tbody input')];
+      $('.mn-bulk').hidden=false;
+      $('.mn-min-list').oninput=update;
+      update();
+    } catch(e) { if (alive()) { $('.mn-min-list').textContent=''; showError(e); } }
+  }
+  d.oncancel=e=>{ e.preventDefault(); if (!busy) close(false); };
+  $('[data-do="close"]').onclick=()=>{ if (!busy) close(false); };
+  $('[data-do="fill"]').onclick=()=>{
+    const field=$('[name="bulk"]');
+    try {
+      const value=String(parseSouthMinimum(field.value)).replace('.',',');
+      inputs.forEach(input=>{input.value=value;});
+      update();
+    } catch(e) { showError(e); field.focus(); }
+  };
+  save.onclick=async()=>{
+    if (busy || !alive()) return;
+    busy=true;
+    error.hidden=true;
+    d.querySelectorAll('button,input').forEach(node=>{node.disabled=true;});
+    try {
+      await saveSouthMinimums(changes());
+      if (!alive()) return;
+      close(true);
+      showToast('Đã lưu mức tồn tối thiểu cho Kho Miền Nam.');
+    } catch(e) {
+      if (alive()) {
+        busy=false;
+        d.querySelectorAll('button,input').forEach(node=>{node.disabled=false;});
+        showError(e);
+      }
+    }
+  };
+  safeCreateIcons();
+  d.showModal();
+  void init();
+  return d;
 }
 
 function openDocument(action, product, active, done) {

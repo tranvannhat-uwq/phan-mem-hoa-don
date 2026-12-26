@@ -13160,7 +13160,23 @@ body.return-modal-open { overflow: hidden; }
 .mn-card .btn,.mn-dialog .btn { padding:9px 13px; white-space:nowrap; font-size:.84rem; font-weight:650; min-height:37px }
 .mn-card .btn svg,.mn-dialog .btn svg { width:17px; height:17px }
 .mn-card button:disabled,.mn-dialog button:disabled { opacity:.52; cursor:default }
-.mn-stats { display:grid; grid-template-columns:1.5fr 1fr 1fr 1fr; margin:0 20px 13px; background:#f4f8ff; border:1px solid #d8e5fb; border-radius:12px; padding:14px 0 }
+.mn-stats { display:grid; grid-template-columns:1.4fr 1fr 1fr 1fr 1.15fr; margin:0 20px 13px; background:#f4f8ff; border:1px solid #d8e5fb; border-radius:12px; padding:14px 0 }
+.mn-filters .mn-status-filter.form-control { width:auto; min-width:170px; flex:0 1 auto }
+.mn-alert-summary { display:flex; align-items:center; flex-wrap:wrap; gap:10px; justify-content:space-between; background:#f1f6ff; color:#204376; margin:0 20px 14px; padding:10px 14px; border-radius:10px; line-height:1.5 }
+.mn-alert-summary.mn-needs-stock { background:#fff6e2; color:#874408; border:1px solid #f6d288 }
+.mn-alert-summary .btn { background:white; color:inherit; padding:6px 10px; min-height:32px }
+.mn-badge { display:inline-block; border-radius:6px; font-size:.76rem; white-space:nowrap; padding:4px 9px; font-weight:650; background:#f0f3f8; color:#475569 }
+.mn-badge-low { background:#fff0cc; color:#884307 }
+.mn-badge-negative,.mn-badge-empty { background:#ffe4e6; color:#a51629 }
+.mn-badge-ok { background:#dff6ed; color:#066348 }
+.mn-stock th:nth-child(4),.mn-minimums th:nth-child(2) { text-align:right }
+.mn-minimums .mn-bulk { margin:15px 0; align-items:end }
+.mn-minimums .mn-table td:nth-child(2) { min-width:80px }
+.mn-minimums .mn-table input { min-width:90px; max-width:150px; text-align:right }
+.mn-minimums input[aria-invalid="true"] { border-color:#bc2727; background:#fff1f2 }
+.mn-minimums .mn-min-list { overflow:auto; max-height:48dvh }
+.mn-minimums footer .mn-hint { margin-right:auto }
+.mn-minimums footer .mn-error { flex-basis:100%; margin:0 }
 .mn-stats:empty { display:none }
 .mn-stats div { padding:3px 20px; display:grid; gap:6px; border-left:1px solid #d7e3f5 }
 .mn-stats div:first-child { border:0; color:#144fca }
@@ -13221,6 +13237,16 @@ body.return-modal-open { overflow: hidden; }
   .mn-stats { margin:0 12px; grid-template-columns:1fr 1fr; row-gap:14px }
   .mn-stats div { padding:0 12px }
   .mn-stats div:nth-child(3) { border:0 }
+  .mn-stats div:nth-child(5) { grid-column:1/-1; border:0 }
+  .mn-filters .mn-status-filter.form-control { flex:1 1 100% }
+  .mn-alert-summary { margin:0 12px 12px }
+  .mn-minimums .mn-table thead { display:none }
+  .mn-minimums .mn-table tr { display:grid; grid-template-columns:1fr 1fr; border-top:1px solid #dbe5f2; align-items:center }
+  .mn-minimums .mn-table td { min-width:0; border:0; max-width:none; padding:6px }
+  .mn-minimums .mn-table td:nth-child(2)::before { content:'Tồn (kg) '; font-weight:400 }
+  .mn-minimums .mn-table td:nth-child(3)::before { content:'Tối thiểu (kg)'; display:block; font-size:.75rem }
+  .mn-minimums .mn-table td:last-child { text-align:right }
+  .mn-minimums .mn-table,.mn-minimums .mn-table tbody { display:block }
   .mn-stats strong { font-size:1.03rem }
   .mn-tabs { margin:0 12px; gap:15px }
   .mn-actions,.mn-dates,.mn-search { width:100%; max-width:none; gap:7px }

@@ -2,6 +2,22 @@
 const scale = value => Math.round(Number(value) * 10000);
 const same = (a, b) => a.trim().toUpperCase() === b.trim().toUpperCase();
 
+export function southStockStatus({quantity, minimum = 0}) {
+  if (quantity < 0) return 'negative';
+  if (quantity === 0) return 'empty';
+  if (minimum === 0) return 'unset';
+  return quantity <= minimum ? 'low' : 'ok';
+}
+
+export function parseSouthMinimum(value) {
+  const raw = String(value ?? '').trim();
+  const n = /^\d+(?:[.,]\d{1,4})?$/.test(raw) ? Number(raw.replace(',', '.')) : NaN;
+  if (!Number.isFinite(n) || n > 100000000) {
+    throw new Error('Nhập từ 0 đến 100.000.000 kg, tối đa 4 chữ số thập phân và không dùng dấu phân cách hàng nghìn.');
+  }
+  return n;
+}
+
 export function southPreview(items, catalog, kind) {
   const products = new Map(catalog.map(row => [row.code, row]));
   const groups = new Map();
