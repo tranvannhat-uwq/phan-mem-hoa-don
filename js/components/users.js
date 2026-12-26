@@ -1,25 +1,25 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { createListPagination } from './list-pagination.js?v=20261226-south-min-v1';
+import { createListPagination } from './list-pagination.js?v=20261226-login-v1';
 import { showToast, safeCreateIcons, isSameUser, getCompanyNameById, makeSelectSearchable } from '../utils.js';
-import { dbSaveUser, dbDeleteUser, isCloudActive, supabaseClient, fetchCloudData, clearSupabaseAuthStorage, getMaintenanceStatus, resetSupabaseEgressMetrics, resetAuthenticatedBusinessState } from '../services/supabase.js?v=20261226-south-min-v1';
-import { startRealtimeSync, stopRealtimeSync, resetRealtimeEventMetrics } from '../services/realtime.js?v=20261226-south-min-v1';
-import { renderAll, switchTab } from '../main.js?v=20261226-south-min-v1';
-import { populateManagedByDropdown } from './customers.js?v=20261226-south-min-v1';
+import { dbSaveUser, dbDeleteUser, isCloudActive, supabaseClient, fetchCloudData, clearSupabaseAuthStorage, getMaintenanceStatus, resetSupabaseEgressMetrics, resetAuthenticatedBusinessState } from '../services/supabase.js?v=20261226-login-v1';
+import { startRealtimeSync, stopRealtimeSync, resetRealtimeEventMetrics } from '../services/realtime.js?v=20261226-login-v1';
+import { renderAll, switchTab } from '../main.js?v=20261226-login-v1';
+import { populateManagedByDropdown } from './customers.js?v=20261226-login-v1';
 import {
   LOGIN_ERROR,
   classifySupabaseError,
   loginErrorMessage,
   validateProfileRows
 } from '../domain/auth-profile.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261226-south-min-v1';
-import { resetSouthInventory } from './south-inventory.js?v=20261226-south-min-v1';
-import { resetInventoryPanel } from './inventory.js?v=20261226-south-min-v1';
-import { resetInvoiceBuilder, resetInvoiceLookupSession } from './invoice.js?v=20261226-south-min-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261226-login-v1';
+import { resetSouthInventory } from './south-inventory.js?v=20261226-login-v1';
+import { resetInventoryPanel } from './inventory.js?v=20261226-login-v1';
+import { resetInvoiceBuilder, resetInvoiceLookupSession } from './invoice.js?v=20261226-login-v1';
 import {canViewDashboard} from '../domain/dashboard-access.js';
 import { canViewSouth } from '../domain/south-access.js';
-import {clearDashboardView} from './dashboard.js?v=20261226-south-min-v1';
-import {resetSystemStatus} from './system-status.js?v=20261226-south-min-v1';
+import {clearDashboardView} from './dashboard.js?v=20261226-login-v1';
+import {resetSystemStatus} from './system-status.js?v=20261226-login-v1';
 
 const usersPager = createListPagination('users-pagination');
 
@@ -177,7 +177,7 @@ export function openUserModal(userId = '') {
         passwordInput.disabled = false;
         passwordInput.placeholder = 'Để trống nếu không cấp lại';
         if (passwordLabel) passwordLabel.textContent = 'Cấp lại mật khẩu (tùy chọn)';
-        if (passwordHelp) passwordHelp.textContent = 'Nhập tối thiểu 8 ký tự để cấp lại mật khẩu đăng nhập. Mật khẩu chỉ được gửi tới Supabase Auth, không lưu trong profile hoặc trình duyệt.';
+        if (passwordHelp) passwordHelp.textContent = 'Để trống để giữ mật khẩu hiện tại khi đổi tên đăng nhập. Nếu cấp lại mật khẩu, nhập ít nhất 8 ký tự.';
         if (roleSelect) roleSelect.disabled = false;
         passwordHelp.style.display = 'block';
       }
@@ -322,6 +322,7 @@ export async function saveUser() {
   user.canViewDashboard=document.getElementById('user-can-view-dashboard')?.checked!==false;
   user.canViewSouthInventory = user.role === 'sale' && !isExternal
     && document.getElementById('user-can-view-south-inventory')?.checked === true;
+  const renamed = editId && !isExternal && state.users.find(u => u.id === editId)?.username !== username;
   const saved = await dbSaveUser(user, { initialPassword });
   if (saved) {
     user.isActive = true;
@@ -345,6 +346,7 @@ export async function saveUser() {
     renderAll();
     showToast(editId && !isExternal && initialPassword
       ? 'Đã cấp lại mật khẩu đăng nhập thành công!'
+      : renamed ? 'Đã đổi tên đăng nhập và giữ nguyên mật khẩu hiện tại.'
       : 'Lưu thông tin tài khoản thành công!', 'success');
   }
 }
@@ -1057,7 +1059,7 @@ export function setupUserManagement() {
           if (passwordHelp) {
             passwordHelp.textContent = isNew
               ? 'Dùng một lần để tạo tài khoản Supabase Auth; mật khẩu không được lưu trong profile hoặc trình duyệt.'
-              : 'Nhập tối thiểu 8 ký tự để cấp lại mật khẩu đăng nhập. Mật khẩu chỉ được gửi tới Supabase Auth, không lưu trong profile hoặc trình duyệt.';
+              : 'Để trống để giữ mật khẩu hiện tại khi đổi tên đăng nhập. Nếu cấp lại mật khẩu, nhập ít nhất 8 ký tự.';
             passwordHelp.style.display = 'block';
           }
         }
@@ -1070,7 +1072,11 @@ export function setupUserManagement() {
   if (userForm) {
     userForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      await saveUser();
+      const submit = document.getElementById('btn-save-user-submit');
+      if (submit?.disabled) return;
+      if (submit) submit.disabled = true;
+      try { await saveUser(); }
+      finally { if (submit) submit.disabled = false; }
     });
   }
   

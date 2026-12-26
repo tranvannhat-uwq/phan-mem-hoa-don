@@ -61,7 +61,7 @@ test('an Admin can reset an existing employee password without changing their pr
   assert.match(html, /id="user-password-label"/);
   assert.match(users, /Cấp lại mật khẩu \(tùy chọn\)/);
   assert.match(users, /Mật khẩu cấp lại phải có ít nhất 8 ký tự/);
-  assert.match(service, /operation: isNew \? 'create' : 'reset_password'/);
+  assert.match(service, /operation: isNew \? 'create' : initialPassword \? 'reset_password' : 'rename_login'/);
   assert.match(service, /profileId: isNew \? undefined : user\.id/);
   assert.match(edge, /requestedOperation/);
   assert.match(edge, /operation === 'reset_password'/);

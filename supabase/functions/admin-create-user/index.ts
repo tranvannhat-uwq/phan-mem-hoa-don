@@ -46,10 +46,10 @@ Deno.serve(async (request) => {
 
     const payload = await request.json();
     const requestedOperation = String(payload?.operation || 'create');
-    if (!['create', 'reset_password'].includes(requestedOperation)) {
+    if (!['create', 'reset_password', 'rename_login'].includes(requestedOperation)) {
       return jsonResponse({ error: 'Thao tác tài khoản không hợp lệ.' }, 400);
     }
-    const operation = requestedOperation as 'create' | 'reset_password';
+    const operation = requestedOperation as 'create' | 'reset_password' | 'rename_login';
     const email = String(payload?.email || '').trim().toLowerCase();
     const password = String(payload?.password || '');
     const displayName = String(payload?.displayName || '').trim();
@@ -57,15 +57,15 @@ Deno.serve(async (request) => {
     const companyId = String(payload?.companyId || 'ABS_NORTH').trim();
     const targetProfileId = String(payload?.profileId || '').trim();
 
-    if (password.length < 8) return jsonResponse({ error: 'Mật khẩu phải có ít nhất 8 ký tự.' }, 400);
-    if (!/^\S+@\S+\.\S+$/.test(email)) return jsonResponse({ error: 'Email đăng nhập không hợp lệ.' }, 400);
+    if (operation !== 'rename_login' && password.length < 8) return jsonResponse({ error: 'Mật khẩu phải có ít nhất 8 ký tự.' }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return jsonResponse({ error: 'Email đăng nhập không hợp lệ.' }, 400);
 
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    if (operation === 'reset_password') {
-      if (!targetProfileId) return jsonResponse({ error: 'Thiếu hồ sơ nhân viên cần cấp lại mật khẩu.' }, 400);
+    if (operation === 'reset_password' || operation === 'rename_login') {
+      if (!targetProfileId) return jsonResponse({ error: 'Thiếu hồ sơ nhân viên cần chỉnh sửa.' }, 400);
       const { data: targetProfile, error: targetProfileError } = await adminClient
         .from('profiles')
         .select('id,auth_user_id,username,display_name,is_external,is_active')
@@ -75,52 +75,65 @@ Deno.serve(async (request) => {
         return jsonResponse({ error: targetProfileError?.message || 'Không tìm thấy hồ sơ nhân viên.' }, 404);
       }
       if (targetProfile.is_external || !targetProfile.auth_user_id) {
-        return jsonResponse({ error: 'Hồ sơ này không có tài khoản phần mềm để cấp lại mật khẩu.' }, 400);
+        return jsonResponse({ error: 'Hồ sơ này chưa được liên kết với tài khoản đăng nhập.' }, 400);
       }
       if (targetProfile.is_active !== true) {
-        return jsonResponse({ error: 'Tài khoản đã ngừng hoạt động; hãy kích hoạt lại thay vì cấp lại mật khẩu.' }, 400);
+        return jsonResponse({ error: 'Hãy kích hoạt lại tài khoản trước khi chỉnh sửa.' }, 400);
       }
 
+      const previousEmail = String(payload?.previousEmail || '').trim().toLowerCase();
+      if ((operation === 'rename_login' || previousEmail) && previousEmail !== targetProfile.username.toLowerCase()) {
+        return jsonResponse({ error: 'Tên đăng nhập đã thay đổi. Hãy tải lại trang và thử lại.' }, 409);
+      }
+      const reset = operation === 'reset_password';
+      // The database synchronizes the linked profile inside the Auth transaction.
+      // Never send a password, even an empty one, for an email-only change.
       const { data: updatedAuth, error: authUpdateError } = await adminClient.auth.admin.updateUserById(
         targetProfile.auth_user_id,
-        {
+        reset ? {
           email,
           password,
           email_confirm: true,
           user_metadata: { display_name: displayName || targetProfile.display_name },
-        },
+        } : { email, email_confirm: true },
       );
       if (authUpdateError || !updatedAuth.user) {
-        return jsonResponse({ error: authUpdateError?.message || 'Không thể cấp lại mật khẩu.' }, 400);
+        const duplicate = authUpdateError?.code === 'email_exists' || /already|registered|exists/i.test(authUpdateError?.message || '');
+        if (duplicate) return jsonResponse({ error: 'Email đăng nhập đã được tài khoản khác sử dụng.' }, 409);
+        return jsonResponse({ error: reset ? 'Không thể cấp lại mật khẩu. Hãy kiểm tra email và mật khẩu mới.' : 'Không thể đổi tên đăng nhập. Hãy kiểm tra email mới có hợp lệ và chưa bị trùng.' }, 400);
+      }
+      if (updatedAuth.user.email?.toLowerCase() !== email || updatedAuth.user.id !== targetProfile.auth_user_id) {
+        return jsonResponse({ error: 'Chưa xác nhận được tên đăng nhập mới. Hãy tải lại trang để kiểm tra.' }, 409);
       }
 
       // Record the sensitive operation without recording the password itself.
+      const action = reset ? 'reset_employee_password' : 'rename_employee_login';
       const { error: auditError } = await adminClient.from('activity_logs').insert({
-        operation_key: `reset_employee_password:${crypto.randomUUID()}`,
+        operation_key: `${action}:${crypto.randomUUID()}`,
         actor_id: authData.user.id,
         actor_profile_id: callerProfile.id,
         actor_username: callerProfile.username,
         actor_name: callerProfile.display_name || callerProfile.username || 'Admin',
         actor_role: callerProfile.role,
-        action: 'reset_employee_password',
+        action,
         module: 'employees',
         target_type: 'employee',
         target_id: targetProfile.id,
         target_name: targetProfile.display_name || targetProfile.username,
-        description: `reset_employee_password:${targetProfile.id}`,
+        description: `${action}:${targetProfile.id}`,
         changes: {},
         metadata: {
           source: 'admin-create-user',
-          password_reset: true,
+          password_reset: reset,
           login_email_synchronized: true,
         },
       });
-      if (auditError) console.error('Password reset audit failed:', auditError.message);
+      if (auditError) console.error('Login update audit failed:', auditError.message);
 
       return jsonResponse({
         user: { id: updatedAuth.user.id, email: updatedAuth.user.email },
         profile: { ...targetProfile, username: email },
-        password_reset: true,
+        password_reset: reset,
       });
     }
 

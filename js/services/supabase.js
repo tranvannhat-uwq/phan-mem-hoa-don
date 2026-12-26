@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261226-south-min-v1';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261226-login-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
@@ -8,16 +8,16 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261226-south-min-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261226-south-min-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261226-login-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261226-login-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createListReader } from './list-delta.js';
-import { createEgressMeter } from '../domain/egress-metrics.js?v=20261226-south-min-v1';
-import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261226-south-min-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261226-south-min-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261226-south-min-v1';
+import { createEgressMeter } from '../domain/egress-metrics.js?v=20261226-login-v1';
+import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261226-login-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261226-login-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261226-login-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261226-south-min-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261226-login-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -4507,23 +4507,30 @@ async function getEdgeFunctionError(error, fallback) {
 
 export async function authRegisterOrUpdateUser(user, isNew, initialPassword = '') {
   if (!isCloudActive || !supabaseClient) return false;
-  if (!user.isExternal && (isNew || initialPassword)) {
+  const previousEmail = isNew ? undefined : state.users.find(existing => existing.id === user.id)?.username;
+  const renamed = !isNew && previousEmail?.trim().toLowerCase() !== user.username.trim().toLowerCase();
+  if (!user.isExternal && (isNew || initialPassword || renamed)) {
     const { data, error } = await supabaseClient.functions.invoke('admin-create-user', {
       body: {
-        operation: isNew ? 'create' : 'reset_password',
+        operation: isNew ? 'create' : initialPassword ? 'reset_password' : 'rename_login',
         profileId: isNew ? undefined : user.id,
+        previousEmail,
         email: user.username,
-        password: initialPassword,
+        ...(initialPassword ? { password: initialPassword } : {}),
         displayName: user.displayName,
         role: user.role,
         companyId: user.companyId || 'ABS_NORTH'
       }
     });
     if (error) {
-      throw new Error(await getEdgeFunctionError(error, 'Không thể tạo tài khoản đăng nhập.'));
+      throw new Error(await getEdgeFunctionError(error, 'Không thể lưu tài khoản đăng nhập.'));
     }
     if (!data?.user?.id || !data?.profile?.id) {
-      throw new Error(isNew ? 'Supabase không trả về tài khoản vừa tạo.' : 'Supabase không xác nhận cấp lại mật khẩu.');
+      throw new Error(isNew ? 'Supabase không trả về tài khoản vừa tạo.' : 'Máy chủ chưa xác nhận thay đổi thông tin đăng nhập.');
+    }
+    if (!isNew && (data.profile.id !== user.id || (user.authUserId && data.user.id !== user.authUserId)
+      || data.user.email?.toLowerCase() !== user.username.toLowerCase())) {
+      throw new Error('Chưa xác nhận được tên đăng nhập. Hãy tải lại trang và kiểm tra tài khoản.');
     }
     if (isNew) user.id = data.profile.id;
     user.authUserId = data.user.id;
@@ -4533,9 +4540,12 @@ export async function authRegisterOrUpdateUser(user, isNew, initialPassword = ''
 
 export async function dbSaveUser(user, { initialPassword = '' } = {}) {
   if (isCloudActive && supabaseClient) {
+    let loginUpdated = false;
     try {
-      const isNew = !state.users.some(existing => existing.id === user.id);
+      const previous = state.users.find(existing => existing.id === user.id);
+      const isNew = !previous;
       if (!(await authRegisterOrUpdateUser(user, isNew, initialPassword))) return false;
+      loginUpdated = !isNew && !user.isExternal && (!!initialPassword || previous.username !== user.username);
       const dbRow = {
         id: user.id,
         auth_user_id: user.authUserId || (/^[0-9a-f-]{36}$/i.test(String(user.id)) ? user.id : null),
@@ -4558,7 +4568,9 @@ export async function dbSaveUser(user, { initialPassword = '' } = {}) {
       return true;
     } catch(err) {
       console.error(err);
-      showToast('Không thể lưu người dùng trên đám mây: ' + err.message, 'danger');
+      showToast(loginUpdated
+        ? 'Thông tin đăng nhập đã đổi nhưng chưa lưu được đầy đủ hồ sơ. Hãy tải lại trang và kiểm tra.'
+        : 'Không thể lưu tài khoản. ' + err.message, 'danger');
       return false;
     }
   }

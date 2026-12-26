@@ -1,11 +1,11 @@
-import { setupInputPicker } from './input-picker.js?v=20261226-south-min-v1';
+import { setupInputPicker } from './input-picker.js?v=20261226-login-v1';
 import { state } from '../state.js';
 import { canManageSouth, canReadSouthMode } from '../domain/south-access.js';
 import { safeCreateIcons, showToast } from '../utils.js';
-import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261226-south-min-v1';
-import { southAccess, readSouth, saveSouth, saveSouthMinimums } from '../services/south-inventory.js?v=20261226-south-min-v1';
-import { southCatalog, southPages, southPreview, southStockStatus, parseSouthMinimum } from '../domain/south-statement.js?v=20261226-south-min-v1';
-import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261226-south-min-v1';
+import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261226-login-v1';
+import { southAccess, readSouth, saveSouth, saveSouthMinimums } from '../services/south-inventory.js?v=20261226-login-v1';
+import { southCatalog, southPages, southPreview, southStockStatus, parseSouthMinimum } from '../domain/south-statement.js?v=20261226-login-v1';
+import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261226-login-v1';
 
 const kinds = {receipt:'Nhập kho', issue:'Xuất kho', count:'Kiểm kê', opening:'Tồn ban đầu'};
 const help = {
