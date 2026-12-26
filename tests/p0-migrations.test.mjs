@@ -159,7 +159,10 @@ const migrationNames = [
   '0150_linked_order_returns.sql',
   '0151_south_inventory_view_access.sql',
   '0152_conditional_lists.sql',
-  '0153_indexable_history_windows.sql'
+  '0153_indexable_history_windows.sql',
+  '0154_admin_order_alerts.sql',
+  '0155_order_alert_customer_manager.sql',
+  '0156_order_brand_guard.sql'
 ];
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const standaloneWarehouseMigrations = new Set(['0085', '0086', '0087']);
