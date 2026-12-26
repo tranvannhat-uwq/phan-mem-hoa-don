@@ -12,12 +12,20 @@ test('exact dealer label regardless of order or warehouse, plus FESTIVA',()=>{
   assert.ok(check(fe,mb));
   assert.ok(check(mn,''));
 });
-test('no assigned label, guest or all labels: highlight all conflicting lines, ignore FESTIVA',()=>{
+test('no assigned label, guest or all labels: allow multiple brands and both NANO10 regions',()=>{
   for(const label of ['Tất cả','Tat ca','all','',null,undefined]) {
     assert.equal(check(label,fe,mb,mb),null);
     assert.equal(check(label,'Festiva'),null);
-    assert.deepEqual(check(label,mb,fe,mn,mb).errors.map(e=>e.index),[0,2,3]);
+    assert.equal(check(label,mb,fe,mn,'COVA NANO'),null);
+    assert.equal(check(label,'COVA NANO','HATACCO NANO'),null);
+    assert.deepEqual(check(label,mb,'',mn).errors.map(e=>e.index),[1]);
   }
+});
+test('changing the customer immediately reapplies or removes the exclusive brand',()=>{
+  const lines=[mb,mn,fe,'COVA NANO'];
+  assert.equal(check('',...lines),null);
+  assert.deepEqual(check(mb,...lines).errors.map(e=>e.index),[1,3]);
+  assert.equal(check('Tất cả',...lines),null);
 });
 test('lookup by exact ID and current product instead of an old revenue or sales snapshot',()=>{
   const brands=[{id:'north',name:mb},{id:'south',name:mn}];

@@ -162,7 +162,8 @@ const migrationNames = [
   '0153_indexable_history_windows.sql',
   '0154_admin_order_alerts.sql',
   '0155_order_alert_customer_manager.sql',
-  '0156_order_brand_guard.sql'
+  '0156_order_brand_guard.sql',
+  '0157_allow_unassigned_multi_brand.sql'
 ];
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const standaloneWarehouseMigrations = new Set(['0085', '0086', '0087']);

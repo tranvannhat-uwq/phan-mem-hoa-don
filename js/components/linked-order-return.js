@@ -1,10 +1,10 @@
 import { state } from '../state.js';
 import { formatCurrency as money, safeCreateIcons } from '../utils.js';
-import { formatOrderBusinessDateTime as formatDateTime } from '../domain/order-business-date.js?v=20261226-brand-v1';
-import { buildLinkedReturnLines, previewLinkedReturn } from '../domain/linked-order-return.js?v=20261226-brand-v1';
+import { formatOrderBusinessDateTime as formatDateTime } from '../domain/order-business-date.js?v=20261226-brand-v2';
+import { buildLinkedReturnLines, previewLinkedReturn } from '../domain/linked-order-return.js?v=20261226-brand-v2';
 import {
   dbGetLinkedReturnContext, dbSubmitLinkedReturn, dbVoidLinkedReturn, dbRefreshLinkedReturnState
-} from '../services/supabase.js?v=20261226-brand-v1';
+} from '../services/supabase.js?v=20261226-brand-v2';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'

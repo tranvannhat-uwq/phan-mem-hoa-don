@@ -12,13 +12,11 @@ export function checkOrderBrands(items, assigned, brands = []) {
     const brand = byId.get(p.brandId || item.brandId) || p.brand || item.brand || item.productBrand || '';
     return { index, code: item.variantCode || p.code || item.productCode || '', brand, key: key(brand) };
   });
-  const main = lines.filter(line => !companion.has(line.key));
-  const mixed = !required && new Set(main.filter(line => line.key).map(line => line.key)).size > 1;
-  const errors = main.filter(line => !line.key || mixed || (required && line.key !== required));
+  const errors = lines.filter(line => !line.key ||
+    (required && line.key !== required && !companion.has(line.key)));
   if (!errors.length) return null;
   const reason = errors.some(line => !line.key)
     ? 'Có sản phẩm chưa xác định được nhãn. Hãy chọn lại sản phẩm.'
-    : mixed ? 'Mỗi đơn chỉ được có một nhãn chính. Bạn có thể bán kèm FESTIVA.'
     : 'Đại lý chỉ được lấy hàng nhãn ' + label + ' và có thể mua kèm FESTIVA.';
   return { errors, reason };
 }

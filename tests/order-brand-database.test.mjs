@@ -41,13 +41,21 @@ test('dealer brand guard on live draft writes and canonical confirmation/amendme
     await blocked(draft('good',['mb']));
     await draft('south',['mn','fe']);
   });
-  await t.test('single main brand for unrestricted customers, including FESTIVA-only orders',async()=>{
-    for(const brand of ['Tất cả','','Tat ca']){
+  await t.test('unassigned and all-brand dealers can save, confirm, amend and cancel mixed orders',async()=>{
+    const stock=async()=>scalar(db,`select (rpc_south_inventory_window('{"mode":"stock"}'::jsonb)#>>'{rows,0,quantity}')::float8 as value`);
+    for(const brand of ['Tất cả','','Tat ca','all',null]){
       await assign(brand);
       await draft('any',['fe','mb','mb']);
       await draft('any',['fe']);
-      await blocked(draft('any',['fe','mn','mb']));
-      await blocked(confirm(['mb','retention-sku']));
+      await draft('any',['fe','mn','mb','retention-sku']);
+      await blocked(draft('any',['missing','mn']));
+      await asActor(db,accountingId);
+      const {order}=await confirm(['mb','retention-sku','mn','fe']);
+      assert.equal(await stock(),82);
+      await scalar(db,"select rpc_amend_order($1,$2::jsonb,'Remove southern line') as value",[order.id,cmd(['mb','retention-sku'])]);
+      assert.equal(await stock(),100);
+      await scalar(db,"select rpc_cancel_order($1,'Test cancellation') as value",[order.id]);
+      assert.equal(await stock(),100);
     }
   });
   await t.test('blocked confirmation and amendment have no debt or inventory effect, cancellation remains possible',async()=>{
