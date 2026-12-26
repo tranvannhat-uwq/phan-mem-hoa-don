@@ -13115,7 +13115,20 @@ body.return-modal-open { overflow: hidden; }
   border-radius: 12px;
 }
 #customer-notice h2 { font-size: 1.1rem; line-height: 1.4; margin: 0 0 8px; }
-#customer-notice p { color: #405371; font-size: .94rem; line-height: 1.55; margin: 0; }
+#customer-notice p { color: #405371; font-size: .94rem; line-height: 1.55; margin: 0; white-space: pre-line; }
+#invoice-brand-notice {
+  background: #fff1f2;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: .86rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+#invoice-items-body .invoice-item-row[aria-invalid="true"] > td { background: #fff1f2 !important; }
+#invoice-items-body .invoice-item-row[aria-invalid="true"] > td:first-child { box-shadow: inset 4px 0 #dc2626; }
+.invoice-brand-error { color: #b91c1c; font-size: .8rem; }
 #customer-notice form {
   display: flex;
   justify-content: flex-end;

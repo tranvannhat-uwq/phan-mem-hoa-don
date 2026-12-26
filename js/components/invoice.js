@@ -1,21 +1,22 @@
-import { customerSaveIssue, showCustomerNotice } from './customer-notice.js?v=20261225-list-delta-v1';
+import { customerSaveIssue, showCustomerNotice } from './customer-notice.js?v=20261226-brand-v1';
 import { state } from '../state.js';
 import { showToast, formatCurrency, formatNumber, formatPhoneNumber, safeCreateIcons, getColorPercentFromCode, calculateColorMarkedUpPrice, isSameUser, getProvinceNameByCode, PROVINCES, makeSelectSearchable, docSoTienBangChu, getUserCompanyId, getRevenueAttributes, getBrandById, getBrandName, getCompanyName, getCustomerName, getUserById, getUserDisplayName, getPricelistName } from '../utils.js';
-import { dbSaveOrder, dbCreateQuickCustomer, dbFindCustomersByPhone, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261225-list-delta-v1';
-import { renderAll, switchTab } from '../main.js?v=20261225-list-delta-v1';
-import { populatePricelistsDropdowns } from './pricelists.js?v=20261225-list-delta-v1';
-import { generateUniqueCustomerCode } from './customers.js?v=20261225-list-delta-v1';
-import { addCashbookTransaction } from './so_quy.js?v=20261225-list-delta-v1';
-import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261225-list-delta-v1';
+import { dbSaveOrder, dbCreateQuickCustomer, dbFindCustomersByPhone, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261226-brand-v1';
+import { renderAll, switchTab } from '../main.js?v=20261226-brand-v1';
+import { populatePricelistsDropdowns } from './pricelists.js?v=20261226-brand-v1';
+import { generateUniqueCustomerCode } from './customers.js?v=20261226-brand-v1';
+import { addCashbookTransaction } from './so_quy.js?v=20261226-brand-v1';
+import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261226-brand-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
-import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261225-list-delta-v1';
-import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261225-list-delta-v1';
-import { chargeCustomerDebt, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261225-list-delta-v1';
+import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261226-brand-v1';
+import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261226-brand-v1';
+import { chargeCustomerDebt, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261226-brand-v1';
 import { getOrderDisplayCode } from '../domain/order-display.js';
-import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime, formatOrderBusinessDateTime } from '../domain/order-business-date.js?v=20261225-list-delta-v1';
-import { reorderOrderItems } from '../domain/order-edit.js?v=20261225-list-delta-v1';
-import { inferSouthBase, southOrderBase } from '../domain/south-order-base.js?v=20261225-list-delta-v1';
-import { isActiveUser } from '../domain/user-status.js?v=20261225-list-delta-v1';
+import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime, formatOrderBusinessDateTime } from '../domain/order-business-date.js?v=20261226-brand-v1';
+import { reorderOrderItems } from '../domain/order-edit.js?v=20261226-brand-v1';
+import { inferSouthBase, southOrderBase } from '../domain/south-order-base.js?v=20261226-brand-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261226-brand-v1';
+import { checkOrderBrands } from '../domain/order-brand.js?v=20261226-brand-v1';
 
 let currentOrderToPrint = null;
 let printRequest = 0;
@@ -343,15 +344,43 @@ function isPrintOnlyInvoiceMode() {
   });
 }
 
-function syncInvoicePersistenceActions() {
+function invoiceBrandIssue(customer = null) {
+  if (readOnlyInvoice || !state.invoiceItems.length) return null;
+  const dealer = customer || (state.activeCustomerId && state.customers.find(c => c.id === state.activeCustomerId));
+  const quick = !customer && state.isQuickCustomerMode;
+  const assigned = quick ? document.getElementById('quick-cust-assigned-brand')?.value
+    : dealer?.assignedBrand ?? state.activeCustomerBrand;
+  const issue = checkOrderBrands(state.invoiceItems, assigned, state.brands);
+  if (!issue) return null;
+  const name = quick ? document.getElementById('quick-cust-name')?.value : dealer?.name;
+  const lines = issue.errors.slice(0, 5).map(e =>
+    `• Dòng ${e.index + 1} — ${e.code} (${e.brand || 'chưa rõ nhãn'})`);
+  if (issue.errors.length > 5) lines.push(`… và ${issue.errors.length - 5} dòng khác.`);
+  const message = [name, issue.reason, ...lines, 'Hãy kiểm tra các dòng tô đỏ hoặc chọn lại khách hàng trước khi lưu.']
+    .filter(Boolean).join('\n');
+  return { ...issue, title: 'Kiểm tra nhãn sản phẩm', message };
+}
+
+function warnInvoiceBrand(customer) {
+  const issue = invoiceBrandIssue(customer);
+  if (issue) void showCustomerNotice(issue);
+  return Boolean(issue);
+}
+
+function syncInvoicePersistenceActions(issue = invoiceBrandIssue()) {
   const printOnly = isPrintOnlyInvoiceMode();
+  const brandNotice = document.getElementById('invoice-brand-notice');
+  if (brandNotice) {
+    brandNotice.hidden = !issue;
+    brandNotice.textContent = issue ? issue.reason + ' Kiểm tra các dòng tô đỏ để lưu đơn.' : '';
+  }
   const saveBtn = document.getElementById('btn-save-order');
   const draftBtn = document.getElementById('btn-draft-order');
   const notice = document.getElementById('invoice-print-only-notice');
   [saveBtn, draftBtn].forEach(button => {
     if (!button || button.style.display === 'none' || isSavingOrder) return;
-    button.disabled = printOnly;
-    button.title = printOnly ? 'Bảng giá này chỉ được phép in, chưa được Kế toán cho phép lưu.' : '';
+    button.disabled = printOnly || Boolean(issue);
+    button.title = issue?.reason || (printOnly ? 'Bảng giá này chỉ được phép in, chưa được Kế toán cho phép lưu.' : '');
   });
   if (notice) notice.style.display = printOnly ? 'block' : 'none';
 }
@@ -687,6 +716,7 @@ function addVariantToInvoice(variant) {
   resetInvoiceProductSearch();
   selectedProductFamilyKey = '';
   renderInvoiceTable();
+  if (state.activeCustomerId || state.isQuickCustomerMode) warnInvoiceBrand();
   searchInput?.focus();
   return true;
 }
@@ -822,7 +852,9 @@ export function renderInvoiceTable() {
   if (!tableBody) return;
   
   populateQuickCustomerManagerDropdown();
-  syncInvoicePersistenceActions();
+  const issue = invoiceBrandIssue();
+  const conflicts = new Set(issue?.errors.map(line => line.index));
+  syncInvoicePersistenceActions(issue);
 
   const manualPriceMode = isManualInvoicePriceMode();
   const showLineDiscount = activeInvoicePriceListSupportsDiscount();
@@ -873,7 +905,7 @@ export function renderInvoiceTable() {
     }
 
     return `
-      <tr class="invoice-item-row" data-index="${index}">
+      <tr class="invoice-item-row" data-index="${index}" aria-invalid="${conflicts.has(index)}">
         <td style="font-weight: 600; color: #fff;">
           <div class="invoice-product-code-cell">
             <button type="button" class="invoice-item-drag-handle" data-index="${index}" title="Kéo để đổi vị trí sản phẩm" aria-label="Kéo để đổi vị trí sản phẩm ${productName}" ${isReadOnly ? 'disabled' : 'draggable="true"'}>
@@ -887,6 +919,7 @@ export function renderInvoiceTable() {
             <span style="font-weight: 500; font-size: 0.85rem;">${productName}</span>
             <div class="flex gap-2 items-center" style="margin-top: 2px; flex-wrap: wrap;">
               <span class="suggestion-brand-badge" style="font-size: 0.65rem; padding: 1px 6px; border-radius: 4px; background: rgba(34, 197, 94, 0.1); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.2);">${item.brand}</span>
+              ${conflicts.has(index) ? '<strong class="invoice-brand-error">Kiểm tra nhãn</strong>' : ''}
               ${southBaseControl(item, index, isReadOnly)}
             </div>
           </div>
@@ -1560,6 +1593,7 @@ export function compileActiveOrder(customerOverride = null) {
 }
 
 export async function saveActiveOrder(status = 'settled') {
+  if (warnInvoiceBrand()) return null;
   if (isPrintOnlyInvoiceMode()) {
     showToast('Bảng giá này chỉ dùng để in và chưa được Kế toán cho phép lưu. Không thể lưu nháp, chốt đơn hoặc phát sinh công nợ.', 'warning');
     return null;
@@ -1614,6 +1648,7 @@ export async function saveActiveOrder(status = 'settled') {
       if (!manualPricingApproved) return null;
     }
 
+    if (warnInvoiceBrand()) return null;
     let resolvedQuickCustomer = null;
     
     // Xử lý tạo nhanh khách hàng mới nếu ở chế độ thêm nhanh
@@ -1687,6 +1722,7 @@ export async function saveActiveOrder(status = 'settled') {
       cacheCustomersLocally();
     }
 
+    if (resolvedQuickCustomer && warnInvoiceBrand(resolvedQuickCustomer)) return null;
     const order = compileActiveOrder(resolvedQuickCustomer);
     if (!order) return null;
 
@@ -1811,7 +1847,7 @@ export async function saveActiveOrder(status = 'settled') {
       return persistedOrderAfterCommit;
     }
     console.error("Lỗi khi lưu đơn hàng:", error);
-    if (/^Kho Miền Nam\b/i.test(error.message || '')) {
+    if (/^Kho Miền Nam\b|Nhãn đơn hàng\./i.test(error.message || '')) {
       void showCustomerNotice({ title: 'Chưa thể lưu đơn hàng', message: error.message });
       return null;
     }
@@ -1820,6 +1856,7 @@ export async function saveActiveOrder(status = 'settled') {
   } finally {
     isSavingOrder = false;
     enableButtons();
+    syncInvoicePersistenceActions();
   }
 }
 
@@ -2211,31 +2248,6 @@ function exitQuickCustomerMode() {
 }
 
 export function handleQuickCustomerBrandChange(newBrand) {
-  if (newBrand && newBrand !== 'Tất cả') {
-    const invalidItems = state.invoiceItems.filter(item => {
-      const pBrandLower = (item.brand || '').toLowerCase().replace(/\s+/g, '');
-      const isFestiva = pBrandLower === 'festivanano' || pBrandLower === 'festiva';
-      if (isFestiva) return false;
-      return item.brand !== newBrand;
-    });
-    if (invalidItems.length > 0) {
-      const ok = confirm(`Khách hàng mới này được chỉ định nhãn sơn "${newBrand}". Chọn nhãn này sẽ loại bỏ ${invalidItems.length} sản phẩm khác nhãn sơn hiện có trong đơn hàng. Bạn có đồng ý không?`);
-      if (!ok) {
-        const quickBrandSelect = document.getElementById('quick-cust-assigned-brand');
-        if (quickBrandSelect) {
-          quickBrandSelect.value = state.activeCustomerBrand;
-          makeSelectSearchable('quick-cust-assigned-brand', 'Chọn nhãn sơn', false);
-        }
-        return;
-      } else {
-        state.invoiceItems = state.invoiceItems.filter(item => {
-          const pBrandLower = (item.brand || '').toLowerCase().replace(/\s+/g, '');
-          const isFestiva = pBrandLower === 'festivanano' || pBrandLower === 'festiva';
-          return isFestiva || item.brand === newBrand;
-        });
-      }
-    }
-  }
   state.activeCustomerBrand = newBrand;
   resetInvoiceProductSearch();
   
@@ -2245,6 +2257,7 @@ export function handleQuickCustomerBrandChange(newBrand) {
   });
   
   renderInvoiceTable();
+  warnInvoiceBrand();
 }
 
 function canPrintProcessingInvoice(user = state.currentUser) {
@@ -3388,7 +3401,7 @@ async function applyInvoiceCustomer(customer, scope, sequence) {
   }
   
   applyActivePriceListToInvoice();
-  if (applicablePricing.priceList) {
+  if (!warnInvoiceBrand(customer) && applicablePricing.priceList) {
     showToast('Đã chọn khách hàng và áp dụng bảng giá.');
   }
 }
@@ -3408,6 +3421,7 @@ document.addEventListener('loadDraftOrder', (e) => {
   // stale prices from the previously viewed order while confirmation resolves
   // the customer's current price list on the server.
   applyActivePriceListToInvoice();
+  warnInvoiceBrand();
 });
 
 // Tải danh sách nhân viên quản lý chữ đỏ cho Thêm nhanh khách mới

@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261225-list-delta-v1';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261226-brand-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
@@ -8,16 +8,16 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261225-list-delta-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261225-list-delta-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261226-brand-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261226-brand-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createListReader } from './list-delta.js';
-import { createEgressMeter } from '../domain/egress-metrics.js?v=20261225-list-delta-v1';
-import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261225-list-delta-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261225-list-delta-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261225-list-delta-v1';
+import { createEgressMeter } from '../domain/egress-metrics.js?v=20261226-brand-v1';
+import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261226-brand-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261226-brand-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261226-brand-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261225-list-delta-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261226-brand-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -4442,6 +4442,7 @@ export async function dbSaveOrder(order) {
       return true;
     } catch(err) {
       console.error(err);
+      if (/^Nhãn đơn hàng\./.test(err?.message)) throw err;
       showToast('Không thể lưu hóa đơn lên đám mây: ' + err.message, 'danger');
       return false;
     }
@@ -5612,6 +5613,7 @@ export async function dbConfirmOrder(order) {
       return data || { success: true };
     } catch (err) {
       console.error('RPC confirm order error:', err);
+      if (/^Nhãn đơn hàng\./.test(err?.message)) throw err;
       // The transaction may have committed even if the HTTP response was
       // interrupted. Verify by the immutable order id before reporting an
       // error or allowing a second finalization attempt.
