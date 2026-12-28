@@ -1,11 +1,11 @@
 import { state } from '../state.js';
 import { formatCurrency, safeCreateIcons, isSameUser, getUserCompanyId, getCompanyNameById, getCompanyIdByBrand, getCanonicalBrandName, getBrandById, normalizeCompanyId, isFestivalBrand, isSharedBrand, getNormalizedBrandName, removeVietnameseTones, showToast, getUserDisplayName } from '../utils.js';
-import { switchTab } from '../main.js?v=20261226-login-v1';
-import { openProductModal } from './products.js?v=20261226-login-v1';
-import { dbFetchPhase5Dashboard, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, isCloudActive } from '../services/supabase.js?v=20261226-login-v1';
+import { switchTab } from '../main.js?v=20261228-topsku-v1';
+import { openProductModal } from './products.js?v=20261228-topsku-v1';
+import { dbFetchPhase5Dashboard, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, isCloudActive } from '../services/supabase.js?v=20261228-topsku-v1';
 import { buildDashboardChartSeries } from '../domain/dashboard-series.js';
 import { filterLoginEmployeeRevenueRows } from '../domain/dashboard-employees.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261226-login-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261228-topsku-v1';
 import {canViewDashboard} from '../domain/dashboard-access.js';
 
 let revenueChartInstance = null;
@@ -875,11 +875,7 @@ function renderServerDashboard(payload) {
   renderDashboardBreakdownChart({ key: 'salesperson', canvasId: 'salesperson-revenue-chart', emptyId: 'salesperson-revenue-chart-empty', metaId: 'salesperson-revenue-chart-meta', rows: filterLoginEmployeeRevenueRows(payload.by_salesperson, state.users), labelResolver: userId => getUserDisplayName(userId, 'Chưa phân công', state.users), type: 'bar', orientation: 'vertical', limit: 8, metaLabel: 'nhân viên' });
   renderDashboardBreakdownChart({ key: 'customer', canvasId: 'customer-revenue-chart', emptyId: 'customer-revenue-chart-empty', metaId: 'customer-revenue-chart-meta', rows: payload.by_customer, labelResolver: (_customerId, row) => row.name || row.key, type: 'bar', orientation: 'horizontal', limit: 8, metaLabel: 'khách hàng' });
 
-  const topProducts = document.getElementById('top-products-list');
-  if (topProducts) {
-    topProducts.innerHTML = payload.top_skus?.length ? payload.top_skus.slice(0, 5).map(item => `<div class="top-product-item"><div class="top-product-info"><span class="top-product-name">${escapeHtml(item.name || item.code)}</span><span class="top-product-sales">${Number(item.quantity || 0)} đã bán</span></div><div class="top-product-meta"><span>Mã: ${escapeHtml(item.code)}</span><span>${formatCurrency(item.amount)}</span></div></div>`).join('')
-      : '<div style="text-align:center;color:var(--text-muted);padding:2rem">Không có dữ liệu bán hàng</div>';
-  }
+  renderTopSkus(payload.top_skus);
   const recentBody = document.getElementById('dashboard-recent-orders-body');
   if (recentBody) {
     recentBody.innerHTML = payload.recent_orders?.length ? payload.recent_orders.map(order => `<tr><td style="font-weight:600">${escapeHtml(order.id)}</td><td>${new Date(order.order_date).toLocaleDateString('vi-VN')}</td><td>${escapeHtml(order.customer_name)}</td><td style="text-align:right">${formatCurrency(order.net_revenue)}</td><td style="text-align:center"><button class="btn btn-secondary btn-sm dash-view-order-btn" data-id="${escapeHtml(order.id)}"><i data-lucide="eye"></i></button></td></tr>`).join('')
@@ -891,6 +887,25 @@ function renderServerDashboard(payload) {
     if (search) { search.value = button.dataset.id; search.dispatchEvent(new Event('input')); }
   }));
   safeCreateIcons();
+}
+
+function renderTopSkus(rows) {
+  const list = document.getElementById('top-products-list');
+  if (!list) return;
+  // Older responses can be in SKU order after independent returns are merged.
+  const ranked = (Array.isArray(rows) ? rows : [])
+    .filter(row => Number.isFinite(Number(row?.quantity)) && Number(row.quantity) > 0)
+    .sort((a, b) => b.quantity - a.quantity || b.amount - a.amount)
+    .slice(0, 5);
+  list.innerHTML = ranked.length ? ranked.map(item => `
+    <div class="top-product-item">
+      <div class="top-product-info">
+        <span class="top-product-name">${escapeHtml(item.name || item.code)}</span>
+        <span class="top-product-sales">${Number(item.quantity).toLocaleString('vi-VN', { maximumFractionDigits: 4 })} đã bán</span>
+      </div>
+      <div class="top-product-meta"><span>Mã: ${escapeHtml(item.code)}</span><span>${formatCurrency(item.amount)}</span></div>
+    </div>`).join('')
+    : '<div style="text-align:center;color:var(--text-muted);padding:2rem">Không có sản phẩm bán được trong kỳ này</div>';
 }
 
 export async function updateDashboardStats({ force = false } = {}) {
@@ -915,6 +930,8 @@ export async function updateDashboardStats({ force = false } = {}) {
   } catch (error) {
     if (!isCurrentRequest()) return null;
     console.error('Phase 5 dashboard RPC error:', error);
+    const topProducts = document.getElementById('top-products-list');
+    if (topProducts) topProducts.textContent = 'Chưa tải được danh sách sản phẩm bán chạy.';
     ['stat-total-revenue', 'stat-total-orders', 'stat-total-debt', 'stat-total-sold-products'].forEach(id => {
       const element = document.getElementById(id); if (element) element.innerText = '—';
     });

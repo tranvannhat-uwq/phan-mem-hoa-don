@@ -78,6 +78,21 @@ function dashboardHarness({ chartView = 'month', rpc } = {}) {
   return { ...sandbox.api, state, calls, toasts, errors, charts, elements, payload, advance: ms => { now += ms; } };
 }
 
+test('top products filter returns and rank numeric quantities before taking five without mutating the cache',async()=>{
+  const rows = [['C-ĐN',-1],['ĐN-H2','230'],['KN-H2',-1],['M-11',326],['M-15',297],
+    ['zero',0],['last',9],['third',230,999],['fourth',229]].map(([code,quantity,amount=10])=>({code,quantity,amount,name:'<same>'}));
+  const frozen = structuredClone(rows);
+  const app = dashboardHarness({rpc:async(filters,n,payload)=>({...payload(n,filters),top_skus:n===1?rows:rows.filter(r=>r.quantity<=0)})});
+  const list = {innerHTML:''};
+  app.elements.set('top-products-list',list);
+  await app.updateDashboardStats();
+  assert.deepEqual([...list.innerHTML.matchAll(/Mã: ([^<]+)/g)].map(m=>m[1]),['M-11','M-15','third','ĐN-H2','fourth']);
+  assert.match(list.innerHTML,/&lt;same&gt;/);
+  assert.deepEqual(rows,frozen);
+  await app.updateDashboardStats({force:true});
+  assert.match(list.innerHTML,/Không có sản phẩm/);
+});
+
 function deferred() {
   let resolve;
   let reject;
