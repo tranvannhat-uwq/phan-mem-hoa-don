@@ -84,8 +84,8 @@ function mount(root) {
   root.innerHTML = `
     <div class="mn-card">
       <div class="mn-bar mn-intro">
-        <div class="mn-title">${icon('warehouse')}<div><h2>Kho Miền Nam</h2><p>${manager
-          ? 'NANO10 MN trừ theo kg. Tinh màu chọn Miền Nam trừ theo lít sau kiểm kê đầu kỳ từng mã. Không xuất lại bằng tay cho cùng đơn.'
+        <div class="mn-title">${icon('warehouse')}<div><h2>Kho Miền Nam</h2><p data-stock-help>${manager
+          ? 'Đơn NANO10 MN tự trừ theo quy cách của kho. Không xuất lại bằng tay cho cùng đơn.'
           : 'Chỉ xem · Tìm theo mã hoặc tên hàng để kiểm tra số tồn còn lại của từng nhóm.'}</p></div></div>
         ${manager ? `<div class="mn-actions">
           ${button('excel','Nhập Excel','file-spreadsheet')}
@@ -175,8 +175,15 @@ function mount(root) {
       if (page && !data.rows.length) { page=0; return load(); }
       if (data.summary) {
         const {products,variants,totalKg,totalLitres,unopened=0,outOfStock,negativeGroups=0,lowStock=0,configured=0} = data.summary;
+        const hasTintStock = Number.isFinite(totalLitres);
+        if (manager && hasTintStock) {
+          $('[data-stock-help]').textContent = 'NANO10 MN trừ theo kg. Tinh màu chọn Miền Nam trừ theo lít sau kiểm kê đầu kỳ từng mã. Không xuất lại bằng tay cho cùng đơn.';
+        }
+        const tintStat = hasTintStock
+          ? ['Tinh màu', kg(totalLitres)+' lít', totalLitres<0]
+          : ['Nhóm hàng', kg(products)];
         const attention = lowStock + outOfStock + negativeGroups;
-        $('.mn-stats').innerHTML = [['Tổng tồn theo kg',kg(totalKg)+' kg',totalKg<0],['Tinh màu',kg(totalLitres || 0)+' lít',totalLitres<0],['Mã quy cách',kg(variants)],['Sắp hết',kg(lowStock),lowStock>0],['Hết hàng / Tồn âm',kg(outOfStock)+' / '+kg(negativeGroups),outOfStock+negativeGroups>0]]
+        $('.mn-stats').innerHTML = [['Tổng tồn theo kg',kg(totalKg)+' kg',totalKg<0],tintStat,['Mã quy cách',kg(variants)],['Sắp hết',kg(lowStock),lowStock>0],['Hết hàng / Tồn âm',kg(outOfStock)+' / '+kg(negativeGroups),outOfStock+negativeGroups>0]]
           .map(([label,num,warning])=>`<div><span>${label}</span><strong class="${warning?'mn-minus':''}">${num}</strong></div>`).join('');
         if (mode==='stock' && products && (attention || unopened || (manager && configured<products))) {
           const setup = manager && configured<products ? `${kg(products-configured)} nhóm chưa đặt mức tối thiểu.` : '';
