@@ -7,8 +7,8 @@ import {
   dbEditPurchase,
   dbGetPurchaseForEdit,
   dbRecordSupplierPayment
-} from '../services/supabase.js?v=20261230-stock-v2';
-import { bomGateway } from '../services/bom.js?v=20261230-stock-v2';
+} from '../services/supabase.js?v=20261230-stock-v3';
+import { bomGateway } from '../services/bom.js?v=20261230-stock-v3';
 
 let pendingPurchaseKey = '';
 let purchaseItemRowSequence = 0;

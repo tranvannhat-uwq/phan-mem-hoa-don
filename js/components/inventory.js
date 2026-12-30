@@ -1,8 +1,8 @@
 import { state } from '../state.js';
 import { safeCreateIcons, showToast } from '../utils.js';
-import { inventoryGateway } from '../services/inventory.js?v=20261230-stock-v2';
-import { estimateInventoryUsage, validateInventoryDocument, INVENTORY_CACHE_MS, inventoryPreview, inventoryRange, INVENTORY_PAGE_SIZE, INVENTORY_STOCK_PAGE_SIZE } from '../domain/inventory.js?v=20261230-stock-v2';
-import { setupInputPicker } from './input-picker.js?v=20261230-stock-v2';
+import { inventoryGateway } from '../services/inventory.js?v=20261230-stock-v3';
+import { estimateInventoryUsage, validateInventoryDocument, INVENTORY_CACHE_MS, inventoryPreview, inventoryRange, inventoryReference, INVENTORY_PAGE_SIZE, INVENTORY_STOCK_PAGE_SIZE } from '../domain/inventory.js?v=20261230-stock-v3';
+import { setupInputPicker } from './input-picker.js?v=20261230-stock-v3';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const quantity = value => Number(value || 0).toLocaleString('vi-VN', { maximumFractionDigits: 4 });
@@ -149,14 +149,14 @@ function stockRow(row, control) {
 function movementRow(row) {
   const delta = Number(row.delta);
   const source = row.kind==='sale' ? (delta>0?'Hoàn theo đơn':'Xuất theo đơn') : kinds[row.kind];
-  const ref = row.order_id || row.document_id || row.production_run_id;
+  const {code,note} = inventoryReference(row);
   return `<tr><td data-label="Thời gian">${escape(dateTime.format(new Date(row.created_at)))}</td>
     <td data-label="Sản phẩm"><strong>${escape(row.sku)}</strong><small>${escape(row.name)} · ${escape(row.brand)} · ${escape(row.unit)}</small></td>
     <td data-label="Nghiệp vụ">${escape(source || row.kind)}</td>
     <td data-label="Tồn trước" class="tn-number">${quantity(Number(row.balance_after)-delta)}</td>
     <td data-label="Thay đổi" class="tn-number ${delta<0?'tn-low':'inventory-positive'}"><strong>${delta>0?'+':''}${quantity(delta)}</strong></td>
     <td data-label="Tồn sau" class="tn-number"><strong>${quantity(row.balance_after)}</strong></td>
-    <td data-label="Chứng từ" class="tn-ref">${escape(ref || '—')}<small>${escape(row.note)}</small></td></tr>`;
+    <td data-label="Chứng từ" class="tn-ref"><strong>${escape(code||'—')}</strong>${note?`<small>${escape(note)}</small>`:''}</td></tr>`;
 }
 
 function draw() {

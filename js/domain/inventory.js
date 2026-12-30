@@ -4,6 +4,19 @@ export const INVENTORY_CACHE_MS = 60_000;
 export const INVENTORY_READ_BUDGET = 400_000_000;
 export const INVENTORY_MAX_RESPONSE_BYTES = 32_768;
 
+// Historical clients can still have a cached response without document_code.
+// Never use the internal UUID as the visible voucher number.
+export function inventoryReference(row) {
+  const note=String(row.note??'').trim();
+  const code=String(row.order_id||row.document_code||'');
+  const label=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(code)?'':code;
+  if (/^TR-\d{8}-\d+$/.test(label)) {
+    const operation=row.kind==='issue'?'Hủy nhận hàng trả':'Nhận hàng trả';
+    return {code:label,note:note===operation+' '+label?operation:note};
+  }
+  return {code:label,note};
+}
+
 export function inventoryRange(today, days) {
   const start = new Date(today + 'T00:00:00Z');
   start.setUTCDate(start.getUTCDate() - days + 1);

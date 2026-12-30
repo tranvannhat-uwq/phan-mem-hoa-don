@@ -2,7 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {buildRetentionDatabase, asActor, scalar, accountingId, saleId} from './helpers/retention-db.mjs';
-import {inventoryPreview,inventoryRange} from '../js/domain/inventory.js';
+import {inventoryPreview,inventoryRange,inventoryReference} from '../js/domain/inventory.js';
+
+test('history uses business codes and avoids UUIDs or repeated return references',()=>{
+  const id=randomUUID(), code='TR-20261229-00000046';
+  for(const [kind,note] of [['receipt','Nhận hàng trả'],['issue','Hủy nhận hàng trả']]){
+    assert.deepEqual(inventoryReference({kind,document_id:id,document_code:code,note:note+' '+code}),{code,note});
+  }
+  assert.deepEqual(inventoryReference({order_id:'HD-20261224-00005953',document_id:id}),{code:'HD-20261224-00005953',note:''});
+  assert.deepEqual(inventoryReference({document_id:id,document_code:'KK-000030',note:'Ghi chú'}),{code:'KK-000030',note:'Ghi chú'});
+  assert.equal(inventoryReference({document_id:id,production_run_id:id}).code,'');
+  assert.equal(inventoryReference({order_id:id}).code,'');
+});
 
 test('stock preview respects decimal units, counts overwrite, and the history range includes both days', () => {
   assert.deepEqual(inventoryPreview('receipt',0.1,0.2),{delta:0.2,after:0.3});
@@ -56,6 +67,9 @@ test('Thai Nguyen stock separates unrecorded products, tracked zero, low and aut
     assert.equal(moves.end,first.today);
     assert.deepEqual(moves.rows.map(r=>[r.kind,r.delta,r.balance_after]),[['issue',-2,5.5],['receipt',7.5,7.5]]);
     assert.equal((await read({mode:'movements',query:receipt.id})).rows.length,1);
+    assert.match(moves.rows[0].document_code,/^XK-\d{6}$/);
+    assert.match(moves.rows[1].document_code,/^NK-\d{6}$/);
+    assert.match((await read({mode:'movements',kind:'count'})).rows[0].document_code,/^KK-\d{6}$/);
     assert.equal((await read({mode:'movements',kind:'issue'})).rows.length,1);
     assert.equal((await read({mode:'movements',productId:'bb'})).rows.length,0);
     await assert.rejects(read({mode:'movements',kind:'bad'}),/Loại biến động/);
@@ -74,5 +88,26 @@ test('Thai Nguyen stock separates unrecorded products, tracked zero, low and aut
     assert.equal(linked.summary.automatic,4);
     assert.equal(linked.rows.some(r=>r.product_id==='south'),false);
     await assert.rejects(context('south'),/Kho Miền Nam/);
+    const multi=await call('rpc_inventory_post',{kind:'receipt',requestKey:randomUUID(),note:'Phiếu hai dòng',
+      items:[{productId:'aa',quantity:1},{productId:'bb',quantity:1}]});
+    const group=await read({mode:'movements',query:multi.id});
+    assert.equal(group.rows.length,2);
+    const code=group.rows[0].document_code;
+    assert.equal(code,group.rows[1].document_code);
+    assert.notEqual(code,moves.rows[1].document_code);
+    const hit=await read({mode:'movements',query:code.toLowerCase(),limit:1});
+    assert.equal(hit.rows[0].document_id,multi.id);
+    assert.equal(hit.hasMore,true);
+    assert.equal((await read({mode:'movements',query:code,cursor:hit.nextCursor})).rows.length,1);
+    assert.equal((await read({mode:'movements',productId:'bb'})).rows[0].document_code,code);
+    const returned=await call('rpc_record_independent_return',{customerId:'retention-customer',companyId:'ABS_NORTH',
+      reason:'Synthetic return',sealConfirmed:true,idempotencyKey:randomUUID(),
+      items:[{productId:'retention-sku',quantity:1,unitPrice:100,deductionPercent:0}]});
+    await scalar(db,'SELECT public.rpc_cancel_sales_return($1,$2) AS value',[returned.return_id,'Synthetic reversal']);
+    const pair=await read({mode:'movements',query:returned.return_id});
+    assert.deepEqual(pair.rows.map(inventoryReference),[
+      {code:returned.return_id,note:'Hủy nhận hàng trả'},
+      {code:returned.return_id,note:'Nhận hàng trả'}
+    ]);
   } finally { await db.close(); }
 });

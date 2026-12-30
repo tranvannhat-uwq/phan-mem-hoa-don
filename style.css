@@ -13424,6 +13424,7 @@ body.return-modal-open { overflow: hidden; }
 .tn-pill { display:inline-block; padding:.3rem .6rem; border-radius:24px; background:#edf2f8; color:#475f7b; font-size:.77rem; font-weight:630; white-space:nowrap; }
 .tn-pill.tn-auto { background:#def7ee; color:#096953; }
 .tn-ref { max-width:240px; font-variant-numeric:tabular-nums; }
+.tn-ref > strong { display:inline-block; max-width:100%; color:#234a80; font-size:.87rem; overflow-wrap:anywhere; }
 #inventory-stock-view .inventory-pagination { margin:0; padding:.75rem 1rem; }
 #inventory-document-host .inventory-document { width:min(760px,96vw); max-width:760px; }
 #inventory-document-host .inventory-document-line { align-items:end; gap:.4rem .65rem; margin-bottom:1rem; }
