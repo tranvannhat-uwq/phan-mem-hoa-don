@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { canManageSouth, canViewSouth, canReadSouthMode } from '../domain/south-access.js';
-import { isCloudActive, supabaseClient } from './supabase.js?v=20261230-stock-v3';
+import { isCloudActive, supabaseClient } from './supabase.js?v=20261230-tn-menu-v1';
 
 export function southAccess() {
   return canViewSouth(state.currentUser);

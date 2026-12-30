@@ -1,26 +1,26 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { createListPagination } from './list-pagination.js?v=20261230-stock-v3';
+import { createListPagination } from './list-pagination.js?v=20261230-tn-menu-v1';
 import { showToast, safeCreateIcons, isSameUser, getCompanyNameById, makeSelectSearchable } from '../utils.js';
-import { dbSaveUser, dbDeleteUser, isCloudActive, supabaseClient, fetchCloudData, clearSupabaseAuthStorage, getMaintenanceStatus, resetSupabaseEgressMetrics, resetAuthenticatedBusinessState } from '../services/supabase.js?v=20261230-stock-v3';
-import { startRealtimeSync, stopRealtimeSync, resetRealtimeEventMetrics } from '../services/realtime.js?v=20261230-stock-v3';
-import { renderAll, switchTab } from '../main.js?v=20261230-stock-v3';
-import { populateManagedByDropdown } from './customers.js?v=20261230-stock-v3';
+import { dbSaveUser, dbDeleteUser, isCloudActive, supabaseClient, fetchCloudData, clearSupabaseAuthStorage, getMaintenanceStatus, resetSupabaseEgressMetrics, resetAuthenticatedBusinessState } from '../services/supabase.js?v=20261230-tn-menu-v1';
+import { startRealtimeSync, stopRealtimeSync, resetRealtimeEventMetrics } from '../services/realtime.js?v=20261230-tn-menu-v1';
+import { renderAll, switchTab } from '../main.js?v=20261230-tn-menu-v1';
+import { populateManagedByDropdown } from './customers.js?v=20261230-tn-menu-v1';
 import {
   LOGIN_ERROR,
   classifySupabaseError,
   loginErrorMessage,
   validateProfileRows
 } from '../domain/auth-profile.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261230-stock-v3';
-import { resetSouthInventory } from './south-inventory.js?v=20261230-stock-v3';
-import { resetInventoryPanel } from './inventory.js?v=20261230-stock-v3';
-import { resetBomPanel } from './bom.js?v=20261230-stock-v3';
-import { resetInvoiceBuilder, resetInvoiceLookupSession } from './invoice.js?v=20261230-stock-v3';
+import { isActiveUser } from '../domain/user-status.js?v=20261230-tn-menu-v1';
+import { resetSouthInventory } from './south-inventory.js?v=20261230-tn-menu-v1';
+import { resetInventoryPanel } from './inventory.js?v=20261230-tn-menu-v1';
+import { resetBomPanel } from './bom.js?v=20261230-tn-menu-v1';
+import { resetInvoiceBuilder, resetInvoiceLookupSession } from './invoice.js?v=20261230-tn-menu-v1';
 import {canViewDashboard} from '../domain/dashboard-access.js';
 import { canViewSouth } from '../domain/south-access.js';
-import {clearDashboardView} from './dashboard.js?v=20261230-stock-v3';
-import {resetSystemStatus} from './system-status.js?v=20261230-stock-v3';
+import {clearDashboardView} from './dashboard.js?v=20261230-tn-menu-v1';
+import {resetSystemStatus} from './system-status.js?v=20261230-tn-menu-v1';
 
 const usersPager = createListPagination('users-pagination');
 
@@ -898,6 +898,8 @@ export function applyUserPermissions(user, { refreshOnly = false } = {}) {
   });
 
   const purchaseNavItem = document.querySelector('.purchase-nav-item');
+  const inventoryNavItem = document.querySelector('.inventory-nav-item');
+  if (inventoryNavItem) inventoryNavItem.hidden = role !== 'admin' && role !== 'accounting';
   if (purchaseNavItem) {
     purchaseNavItem.style.removeProperty('display');
     purchaseNavItem.hidden = role === 'sale';

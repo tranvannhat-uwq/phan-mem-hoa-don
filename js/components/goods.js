@@ -14,9 +14,9 @@ import {
   dbSaveSemiFinishedBulk,
   dbDeleteAllSemiFinished,
   dbSaveCashbookTransaction
-} from '../services/supabase.js?v=20261230-stock-v3';
-import { renderAll } from '../main.js?v=20261230-stock-v3';
-import { renderPurchasesPanel } from './purchases.js?v=20261230-stock-v3';
+} from '../services/supabase.js?v=20261230-tn-menu-v1';
+import { renderAll } from '../main.js?v=20261230-tn-menu-v1';
+import { renderPurchasesPanel } from './purchases.js?v=20261230-tn-menu-v1';
 
 // --- TRÌNH VẼ GIAO DIỆN (RENDERERS) ---
 

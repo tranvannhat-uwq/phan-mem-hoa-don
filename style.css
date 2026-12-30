@@ -12622,6 +12622,40 @@ body.mobile-nav-open {
 }
 .nav-section-panel .purchase-nav-item .purchase-menu { display: none; }
 .nav-section-panel .purchase-nav-item.is-submenu-open .purchase-menu { display: grid; }
+.inventory-nav-item .nav-link {
+  appearance: none;
+  border: 0;
+  font-family: inherit;
+  text-align: left;
+  width: 100%;
+}
+.inventory-menu-trigger .inventory-menu-chevron {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  transition: transform .2s ease;
+}
+.inventory-menu-trigger[aria-expanded="true"] .inventory-menu-chevron { transform: rotate(180deg); }
+#thai-nguyen-submenu {
+  display: none;
+  gap: .15rem;
+  margin: .15rem 0 .4rem 1.45rem;
+  padding-left: .55rem;
+  border-left: 2px solid #dbe7f8;
+}
+.inventory-nav-item.is-submenu-open #thai-nguyen-submenu:not([hidden]) { display: grid; }
+#thai-nguyen-submenu .nav-link {
+  min-height: 42px;
+  padding: .5rem .65rem;
+  color: var(--text-primary) !important;
+  background: transparent !important;
+}
+#thai-nguyen-submenu .nav-link > svg { width: 18px; height: 18px; stroke: currentColor !important; }
+#thai-nguyen-submenu .nav-link:is(:hover,:focus-visible,.active) {
+  color: #184dbd !important;
+  background: #eaf2ff !important;
+}
+.sidebar.open #thai-nguyen-submenu { margin-left: 2.2rem; }
 .sidebar:not(.open) .staff-nav-item .staff-menu { display: none; top: 76px !important; }
 .sidebar:not(.open) .staff-nav-item.is-submenu-open .staff-menu { display: grid; }
 .sidebar:not(.open) .staff-nav-item .staff-menu-chevron { transform: none; }

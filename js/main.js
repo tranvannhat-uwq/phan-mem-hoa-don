@@ -1,34 +1,34 @@
 import { state } from './state.js';
 import {canViewDashboard} from './domain/dashboard-access.js';
 import { canViewSouth } from './domain/south-access.js';
-import {renderSystemStatus} from './components/system-status.js?v=20261230-stock-v3';
+import {renderSystemStatus} from './components/system-status.js?v=20261230-tn-menu-v1';
 import { withAuthTimeout } from './domain/auth-timeout.js';
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from './config.js';
-import { connectSupabase, disconnectSupabase, retrySupabaseConnection, syncLocalToCloud, isCloudActive, supabaseClient, loadLocalStorageBackup, backfillMultiCompanyAndRevenueData, clearSupabaseAuthStorage, fetchCloudData, getMaintenanceStatus, setMaintenanceMode, resetAuthenticatedBusinessState, getSupabaseEgressSnapshot, resetSupabaseEgressMetrics } from './services/supabase.js?v=20261230-stock-v3';
-import { setupBackupRestoreListeners } from './services/backup.js?v=20261230-stock-v3';
-import { updateDashboardStats, setupDashboardFilters, setupDashboardQuickActions, invalidateDashboardPayloadCache } from './components/dashboard.js?v=20261230-stock-v3';
-import { renderProductsTable, setupExcelImportAndTemplate, setupProductManagement } from './components/products.js?v=20261230-stock-v3';
-import { renderCustomersTable, setupCustomerManagement, populateManagedByDropdown } from './components/customers.js?v=20261230-stock-v3';
-import { renderInvoiceTable, setupInvoiceCreator, refreshInvoiceServerClock, resetInvoiceBuilder, resetInvoiceCustomer } from './components/invoice.js?v=20261230-stock-v3';
-import { renderPricelistsTable, setupPricelistManagement, populatePricelistsDropdowns } from './components/pricelists.js?v=20261230-stock-v3';
-import { renderUsersTable, setupUserManagement, handleLogin, handleLogout, showLoginGate, applyUserPermissions, populateCustomerEmployeeFilter, loadAuthenticatedProfile, clearAuthenticatedSessionState, startMaintenanceMonitor, noteMaintenanceStatusCheck } from './components/users.js?v=20261230-stock-v3';
-import { setupHistoryPanel, renderHistoryOrders } from './components/history.js?v=20261230-stock-v3';
-import { renderBrandsTable, setupBrandsPanel } from './components/brands.js?v=20261230-stock-v3';
-import { setupSoQuyPanel, renderSoQuyTable, getCashbookDateWindow } from './components/so_quy.js?v=20261230-stock-v3';
-import { renderSuppliersTable, setupSupplierManagement, populateSupplierDatalist } from './components/suppliers.js?v=20261230-stock-v3';
-import { renderGoodsPanel, setupGoodsPanel } from './components/goods.js?v=20261230-stock-v3';
-import { renderSouthInventory, resetSouthInventory } from './components/south-inventory.js?v=20261230-stock-v3';
-import { renderInventoryPanel, resetInventoryPanel } from './components/inventory.js?v=20261230-stock-v3';
-import { renderBomPanel, resetBomPanel } from './components/bom.js?v=20261230-stock-v3';
-import { setupReportsPanel, renderDebtReport, renderReturnsReport, renderEmployeeBusinessReport, invalidateEmployeeBusinessReportCache } from './components/reports.js?v=20261230-stock-v3';
+import { connectSupabase, disconnectSupabase, retrySupabaseConnection, syncLocalToCloud, isCloudActive, supabaseClient, loadLocalStorageBackup, backfillMultiCompanyAndRevenueData, clearSupabaseAuthStorage, fetchCloudData, getMaintenanceStatus, setMaintenanceMode, resetAuthenticatedBusinessState, getSupabaseEgressSnapshot, resetSupabaseEgressMetrics } from './services/supabase.js?v=20261230-tn-menu-v1';
+import { setupBackupRestoreListeners } from './services/backup.js?v=20261230-tn-menu-v1';
+import { updateDashboardStats, setupDashboardFilters, setupDashboardQuickActions, invalidateDashboardPayloadCache } from './components/dashboard.js?v=20261230-tn-menu-v1';
+import { renderProductsTable, setupExcelImportAndTemplate, setupProductManagement } from './components/products.js?v=20261230-tn-menu-v1';
+import { renderCustomersTable, setupCustomerManagement, populateManagedByDropdown } from './components/customers.js?v=20261230-tn-menu-v1';
+import { renderInvoiceTable, setupInvoiceCreator, refreshInvoiceServerClock, resetInvoiceBuilder, resetInvoiceCustomer } from './components/invoice.js?v=20261230-tn-menu-v1';
+import { renderPricelistsTable, setupPricelistManagement, populatePricelistsDropdowns } from './components/pricelists.js?v=20261230-tn-menu-v1';
+import { renderUsersTable, setupUserManagement, handleLogin, handleLogout, showLoginGate, applyUserPermissions, populateCustomerEmployeeFilter, loadAuthenticatedProfile, clearAuthenticatedSessionState, startMaintenanceMonitor, noteMaintenanceStatusCheck } from './components/users.js?v=20261230-tn-menu-v1';
+import { setupHistoryPanel, renderHistoryOrders } from './components/history.js?v=20261230-tn-menu-v1';
+import { renderBrandsTable, setupBrandsPanel } from './components/brands.js?v=20261230-tn-menu-v1';
+import { setupSoQuyPanel, renderSoQuyTable, getCashbookDateWindow } from './components/so_quy.js?v=20261230-tn-menu-v1';
+import { renderSuppliersTable, setupSupplierManagement, populateSupplierDatalist } from './components/suppliers.js?v=20261230-tn-menu-v1';
+import { renderGoodsPanel, setupGoodsPanel } from './components/goods.js?v=20261230-tn-menu-v1';
+import { renderSouthInventory, resetSouthInventory } from './components/south-inventory.js?v=20261230-tn-menu-v1';
+import { renderInventoryPanel, resetInventoryPanel } from './components/inventory.js?v=20261230-tn-menu-v1';
+import { renderBomPanel, resetBomPanel } from './components/bom.js?v=20261230-tn-menu-v1';
+import { setupReportsPanel, renderDebtReport, renderReturnsReport, renderEmployeeBusinessReport, invalidateEmployeeBusinessReportCache } from './components/reports.js?v=20261230-tn-menu-v1';
 import { showToast, safeCreateIcons, updateDbStatusUI } from './utils.js';
-import { startRealtimeSync, stopRealtimeSync, getRealtimeEventMetricsSnapshot, resetRealtimeEventMetrics } from './services/realtime.js?v=20261230-stock-v3';
-import { setupActivityLog, renderActivityLog } from './components/activity-log.js?v=20261230-stock-v3';
-import { setupRetentionSettings, renderRetentionSettings } from './components/data-retention.js?v=20261230-stock-v3';
-import { renderRetentionReview } from './components/retention-review.js?v=20261230-stock-v3';
-import { setupDealerSupport, renderDealerSupportSettings } from './components/dealer-support.js?v=20261230-stock-v3';
-import { setupIndependentReturns, renderIndependentReturns } from './components/independent-returns.js?v=20261230-stock-v3';
-import { syncRetentionState } from './services/supabase.js?v=20261230-stock-v3';
+import { startRealtimeSync, stopRealtimeSync, getRealtimeEventMetricsSnapshot, resetRealtimeEventMetrics } from './services/realtime.js?v=20261230-tn-menu-v1';
+import { setupActivityLog, renderActivityLog } from './components/activity-log.js?v=20261230-tn-menu-v1';
+import { setupRetentionSettings, renderRetentionSettings } from './components/data-retention.js?v=20261230-tn-menu-v1';
+import { renderRetentionReview } from './components/retention-review.js?v=20261230-tn-menu-v1';
+import { setupDealerSupport, renderDealerSupportSettings } from './components/dealer-support.js?v=20261230-tn-menu-v1';
+import { setupIndependentReturns, renderIndependentReturns } from './components/independent-returns.js?v=20261230-tn-menu-v1';
+import { syncRetentionState } from './services/supabase.js?v=20261230-tn-menu-v1';
 
 if (typeof window !== 'undefined') {
   window.billingEgressMetrics = Object.freeze({
@@ -387,6 +387,10 @@ export function switchTab(panelId) {
   }
 
   document.querySelectorAll('.nav-link').forEach(l => {
+    if (l.classList.contains('inventory-menu-trigger')) {
+      l.classList.toggle('active', ['inventory-panel','materials-panel','production-panel'].includes(panelId));
+      return;
+    }
     if (l.classList.contains('purchase-menu-trigger')) {
       l.classList.toggle('active', panelId === 'suppliers-panel' || panelId === 'goods-panel');
       return;
@@ -511,7 +515,7 @@ function setupNavigation() {
   const closeNestedNavMenus = () => {
     navMenu?.querySelectorAll('.nav-item.is-submenu-open').forEach(item => {
       item.classList.remove('is-submenu-open');
-      item.querySelector('.purchase-menu-trigger, .staff-menu-trigger')?.setAttribute('aria-expanded', 'false');
+      item.querySelector('.nav-link[aria-controls]')?.setAttribute('aria-expanded', 'false');
     });
   };
   const setExpandedNavGroup = group => {
@@ -529,7 +533,7 @@ function setupNavigation() {
       setExpandedNavGroup(navMenu.dataset.expandedGroup === group ? '' : group);
     });
   });
-  navMenu?.querySelectorAll('.purchase-menu-trigger, .staff-menu-trigger').forEach(button => {
+  navMenu?.querySelectorAll('.nav-link[aria-controls]').forEach(button => {
     button.addEventListener('click', () => {
       if (!document.querySelector('.sidebar')?.classList.contains('open') && !button.closest('.nav-section.is-group-open') && !button.classList.contains('staff-menu-trigger')) return;
       const item = button.closest('.nav-item');
@@ -684,7 +688,7 @@ function closeMobileSidebar() {
   });
   sidebar?.querySelectorAll('.nav-item.is-submenu-open').forEach(item => {
     item.classList.remove('is-submenu-open');
-    item.querySelector('.purchase-menu-trigger, .staff-menu-trigger')?.setAttribute('aria-expanded', 'false');
+    item.querySelector('.nav-link[aria-controls]')?.setAttribute('aria-expanded', 'false');
   });
   if (overlay) overlay.classList.remove('active');
   document.body.classList.remove('mobile-nav-open');
