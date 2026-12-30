@@ -17,7 +17,7 @@ async function as(id=admin,role='authenticated'){
 const query=async(filters={})=>(await db.query('SELECT public.rpc_purchase_catalog($1::jsonb) AS result',[JSON.stringify(filters)])).rows[0].result;
 async function businessSnapshot(){
   const result={};
-  for(const table of ['products','bom_items','inventory_balances','inventory_movements','purchases','purchase_items','purchase_payments','cashbook_transactions']){
+  for(const table of ['products','price_list_items','orders','order_items','bom_items','inventory_balances','inventory_movements','purchases','purchase_items','purchase_payments','cashbook_transactions']){
     result[table]=(await db.query(`SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb) AS rows FROM public.${table} t`)).rows[0].rows;
   }
   return result;
@@ -67,6 +67,7 @@ before(async()=>{
     INSERT INTO public.inventory_movements(product_id,delta,balance_after,kind) VALUES('colour-mn',217.72,217.72,'receipt');`);
   upgradeBefore=await businessSnapshot();
   await db.exec(await read('0144_purchase_inventory_product_catalog.sql'));
+  await db.exec(await read('0169_purchase_group_matching_items.sql'));
   upgradeAfter=await businessSnapshot();
 });
 after(async()=>{await db?.close();});
@@ -75,15 +76,20 @@ test('upgrading the purchase catalogue preserves existing product, stock and acc
   assert.deepEqual(upgradeAfter,upgradeBefore);
 });
 
-test('1300 finds active inventory colour SKUs with exact codes, brands, purchase units and prices',async()=>{
+test('1300 merges matching colour SKUs and a brand search still returns its own price',async()=>{
   await as(accounting);
   const result=await query({query:'1300'});
-  assert.equal(result.rows.length,4);
+  assert.equal(result.rows.length,3);
   assert.ok(result.rows.every(row=>row.source==='product'&&row.purchase_unit==='Lít'));
   const yellow=result.rows.filter(row=>row.code==='1300-1001 C');
-  assert.deepEqual(new Set(yellow.map(row=>row.brand)),new Set(['NANO10 MB','NANO10 MN']));
-  assert.equal(new Set(yellow.map(row=>row.id)).size,2);
-  assert.equal(Number(yellow.find(row=>row.brand==='NANO10 MN').unit_price),127800);
+  assert.equal(yellow.length,1);
+  assert.equal(yellow[0].match_count,2);
+  assert.equal(yellow[0].product_id,null);
+  assert.equal(yellow[0].brand,null);
+  assert.equal(yellow[0].price_varies,true);
+  assert.equal(yellow[0].unit_price,null);
+  assert.equal((await query({query:'1300 1001 nano10 mn'})).rows[0].unit_price,127800);
+  assert.equal((await query({query:'1300 1001 nano10 mb'})).rows[0].unit_price,123456);
   assert.equal((await query({query:'1300 1201 mutsutec'})).rows[0].code,'1300-1201 L');
   assert.equal((await query({query:'1300 tdkaw'})).rows[0].code,'1300-0302 T');
   assert.equal((await query({query:'1300 off'})).rows.length,0);
@@ -92,30 +98,31 @@ test('1300 finds active inventory colour SKUs with exact codes, brands, purchase
   assert.equal((await query({query:'NT-B1-THUNG'})).rows[0].product_id,'paint-b1');
 });
 
-test('1300 cursor paging includes distinct brand identities and product-code fallbacks',async()=>{
+test('1300 cursor paging groups before limiting and keeps product-code fallbacks',async()=>{
   await as();
   let cursor=null;const ids=[];
   do {
     const result=await query({query:'1300',limit:1,cursor});
     assert.equal(result.rows.length,1);
-    ids.push(result.rows[0].product_id);
+    ids.push(result.rows[0].code);
     assert.ok(ids.length<=4,'cursor must advance');
     cursor=result.hasMore?result.nextCursor:null;
   }while(cursor);
-  assert.deepEqual(new Set(ids),new Set(['colour-mb','colour-mn','colour-fallback','colour-blank']));
+  assert.deepEqual(ids,['1300-0302 T','1300-1001 C','1300-1201 L']);
 });
 
 test('vỏ thùng NT lists actual product shell codes and paint descriptions, not generic or paint SKU shells',async()=>{
   await as();
   const result=await query({query:'vỏ thùng nt'});
-  assert.equal(result.rows.length,5);
+  assert.equal(result.rows.length,4);
   assert.ok(result.rows.every(row=>row.source==='product'&&row.code.startsWith('VỎ THÙNG NT-')));
   assert.ok(result.rows.some(row=>row.code==='VỎ THÙNG NT-899'));
-  const b1=result.rows.find(row=>row.product_id==='shell-b1');
+  const b1=result.rows.find(row=>row.code==='VỎ THÙNG NT-B1');
   assert.equal(b1.name,'Sơn siêu bóng nội thất cao cấp');
   assert.equal(b1.code,'VỎ THÙNG NT-B1');
   assert.equal(b1.purchase_unit,'Bộ');
-  assert.equal(Number(b1.unit_price),51250);
+  assert.equal(b1.unit_price,null);
+  assert.equal((await query({query:'vỏ thùng nt b1 mb'})).rows[0].unit_price,51250);
   assert.ok(!result.rows.some(row=>/LOẠI 1|VO-/.test(row.code+' '+row.name)));
 });
 
@@ -124,7 +131,7 @@ test('search tolerates Vietnamese accents, spaces, reordered words and retains d
   const a=await query({query:'vo thung nt d1'});
   assert.equal(a.rows.length,1);
   assert.equal(a.rows[0].code,'VỎ THÙNG NT-Đ1');
-  assert.equal((await query({query:'nt thùng vỏ b1'})).rows.length,2);
+  assert.equal((await query({query:'nt thùng vỏ b1'})).rows.length,1);
   assert.equal((await query({query:'vỏ lon nt b1'})).rows.length,1);
   assert.equal((await query({query:'titan'})).rows[0].source,'material');
   assert.equal((await query({query:'BB-THUNG-18L-01'})).rows[0].code,'BB-THUNG-18L-01');
@@ -142,8 +149,8 @@ test('cursor paging remains complete for shells sharing the same code across bra
     cursor=result.nextCursor;
     assert.ok(cursor?.id&&cursor?.code);
   }
-  assert.equal(ids.length,5);
-  assert.equal(new Set(ids).size,5);
+  assert.equal(ids.length,4);
+  assert.equal(new Set(ids).size,4);
 });
 
 test('reading the purchase catalogue does not create or alter products, stock or packaging materials',async()=>{
@@ -163,7 +170,30 @@ test('legacy generated packaging is excluded when 0101 metadata exists',async()=
     VALUES('VO-PAINT-HASH','VỎ THÙNG NT-B1-THUNG','packaging','cái','cái',1,'paint-b1');`);
   await as();
   assert.equal((await query({query:'VO-PAINT-HASH'})).rows.length,0);
-  assert.equal((await query({query:'vỏ thùng nt'})).rows.length,5);
+  assert.equal((await query({query:'vỏ thùng nt'})).rows.length,4);
+});
+
+test('only identical code, name and purchase unit merge, including materials, before page boundaries',async()=>{
+  await db.exec('RESET ROLE');
+  await db.exec(`INSERT INTO public.products(id,code,variant_code,name,brand,packaging_name,purchase_price,is_active,is_legacy)
+    SELECT 'white-'||i,'1300-0101 KX','1300-0101 KX','Màu trắng','Hãng '||i,'Lít',343000,true,false FROM generate_series(1,35) i;
+    INSERT INTO public.products(id,code,variant_code,name,brand,packaging_name,purchase_price,is_active,is_legacy) VALUES
+      ('wh-other','1300-0101 KX','1300-0101 KX','Màu trắng sứ','Khác tên','Lít',400000,true,false),
+      ('wh-can','1300-0101 KX','1300-0101 KX','Màu trắng','Khác ĐVT','Lon',200000,true,false),
+      ('wh-code','1300-0101 T','1300-0101 T','Màu trắng','Khác mã','Lít',200000,true,false);
+    INSERT INTO public.bom_items(code,name,kind,base_unit,purchase_unit,purchase_to_base)
+      VALUES ('1300-0101 T',' Màu trắng ','raw','Lít','Lít',1);`);
+  await as(accounting);
+  const result=await query({query:'0101'});
+  assert.equal(result.rows.length,4);
+  const white=result.rows.find(r=>r.match_count===35);
+  assert.equal(white.unit_price,343000);
+  assert.equal(white.price_varies,false);
+  assert.equal(result.rows.find(r=>r.code==='1300-0101 T').match_count,2);
+  const page=await query({query:'0101',limit:2});
+  const next=await query({query:'0101',limit:2,cursor:page.nextCursor});
+  assert.deepEqual([...page.rows,...next.rows],result.rows);
+  assert.equal(next.hasMore,false);
 });
 
 test('catalogue is finance-only and validates bounds',async()=>{

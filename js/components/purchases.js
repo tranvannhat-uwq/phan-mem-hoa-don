@@ -7,8 +7,8 @@ import {
   dbEditPurchase,
   dbGetPurchaseForEdit,
   dbRecordSupplierPayment
-} from '../services/supabase.js?v=20261230-tn-remove-v1';
-import { bomGateway } from '../services/bom.js?v=20261230-tn-remove-v1';
+} from '../services/supabase.js?v=20261230-purchase-group-v1';
+import { bomGateway } from '../services/bom.js?v=20261230-purchase-group-v1';
 
 let pendingPurchaseKey = '';
 let purchaseItemRowSequence = 0;
@@ -121,7 +121,7 @@ function purchaseModal(purchase) {
             <section class="purchase-entry-card purchase-entry-items-card">
               <div class="purchase-entry-section-heading purchase-entry-items-heading">
                 <span class="purchase-entry-step">02</span>
-                <div><h4>Hàng hóa / dịch vụ</h4><p>Chọn mã hàng trong Danh sách sản phẩm hoặc vật tư. Có thể tìm theo mã, tên hàng và hãng, hoặc nhập tay.</p></div>
+                <div><h4>Hàng hóa / dịch vụ</h4><p>Hàng trùng mã, tên và đơn vị mua được gộp một dòng. Tìm thêm theo hãng để xem giá riêng hoặc chọn Nhập tay.</p></div>
                 <div class="purchase-entry-item-actions">
                   <button type="button" class="btn btn-secondary purchase-entry-add-row" id="btn-add-purchase-item-row"><i data-lucide="plus"></i><span>Thêm dòng</span></button>
                 </div>
@@ -317,7 +317,13 @@ function searchPurchaseMaterials(row, immediate = false) {
         return;
       }
       results.innerHTML = materials.length
-        ? `${materials.map((item, index) => `<button type="button" class="purchase-entry-material-option" role="option" id="${results.id}-option-${index}" data-item-id="${escapeHtml(item.id)}"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.code)}${item.brand ? ` · ${escapeHtml(item.brand)}` : ''} · ĐVT mua: ${escapeHtml(item.purchase_unit || item.base_unit || '')}${Number(item.unit_price) > 0 ? ` · Giá nhập: ${formatCurrency(item.unit_price)}` : ''}</small></button>`).join('')}${data.hasMore ? '<p class="purchase-entry-material-message">Nhập thêm mã hoặc tên để thu hẹp kết quả.</p>' : ''}`
+        ? materials.map((item, index) => {
+          const details = [escapeHtml(item.code), escapeHtml(item.brand || ''),
+            'ĐVT mua: ' + escapeHtml(item.purchase_unit || item.base_unit || '')];
+          if (item.price_varies) details.push('Nhiều giá mua · Nhập đơn giá');
+          else if (Number(item.unit_price) > 0) details.push('Giá nhập: ' + formatCurrency(item.unit_price));
+          return `<button type="button" class="purchase-entry-material-option" role="option" id="${results.id}-option-${index}" data-item-id="${escapeHtml(item.id)}"><strong>${escapeHtml(item.name)}</strong><small>${details.filter(Boolean).join(' · ')}</small></button>`;
+        }).join('') + (data.hasMore ? '<p class="purchase-entry-material-message">Nhập thêm mã hoặc tên để thu hẹp kết quả.</p>' : '')
         : '<p class="purchase-entry-material-message">Không thấy hàng hóa hoặc vật tư phù hợp. Có thể chọn Nhập tay.</p>';
       setPurchaseMaterialActiveOption(row, 0);
     } catch (error) {
@@ -336,10 +342,21 @@ function choosePurchaseMaterial(row, id) {
   row.querySelector('.purchase-entry-code').value = item.code || '';
   row.querySelector('.purchase-entry-unit').value = item.purchase_unit || item.base_unit || '';
   const search = row.querySelector('.purchase-entry-material-search');
-  search.value = item.source === 'product' ? `${item.code} · ${item.name}${item.brand ? ` · ${item.brand}` : ''}` : item.name || '';
-  row.querySelector('.purchase-entry-item-source span').textContent = item.source === 'product' ? 'Từ danh sách sản phẩm' : 'Từ vật tư';
+  const grouped = item.match_count > 1;
+  search.value = !grouped && item.source === 'product' ? `${item.code} · ${item.name}${item.brand ? ` · ${item.brand}` : ''}` : item.name || '';
+  row.querySelector('.purchase-entry-item-source span').textContent = grouped ? 'Từ danh mục'
+    : item.source === 'product' ? 'Từ danh sách sản phẩm' : 'Từ vật tư';
   const price = row.querySelector('.purchase-entry-price');
-  if (item.source === 'product' && Number(item.unit_price) > 0 && !Number(price.value)) price.value = Math.round(Number(item.unit_price));
+  if (row.dataset.autoPrice === String(price.value)) price.value = '0';
+  delete row.dataset.autoPrice;
+  if (!row.dataset.manualPrice && !Number(price.value)) {
+    if (item.price_varies) price.value = '';
+    else if (item.source === 'product' && Number(item.unit_price) > 0) {
+      price.value = Math.round(Number(item.unit_price));
+      row.dataset.autoPrice = String(price.value);
+    } else price.value = '0';
+  }
+  price.placeholder = item.price_varies ? 'Nhập đơn giá' : '';
   updateTotals(row.closest('#purchase-entry-modal'));
   search.setCustomValidity('');
   search.focus();
@@ -636,6 +653,11 @@ function attachEvents(panel, modal) {
     });
     itemBody?.addEventListener('input', event => {
       if (event.isComposing) return;
+      if (event.target.matches('.purchase-entry-price')) {
+        const row = event.target.closest('.purchase-entry-item-row');
+        delete row.dataset.autoPrice;
+        row.dataset.manualPrice = event.target.value === '' ? '' : '1';
+      }
       const search = event.target.closest('.purchase-entry-material-search');
       if (search) {
         const row = search.closest('.purchase-entry-item-row');

@@ -51,13 +51,38 @@ test('selecting a product shell preserves a price already entered by accounting 
   assert.equal(h.fields['.purchase-entry-price'].value,'49000');
 });
 
-test('1300 selects the exact colour SKU and brand rather than another product sharing its code',async()=>{
+test('a grouped purchase suggestion has a neutral name and fills the common price only',async()=>{
+  const white={...product,id:'group:product:white',code:'1300-0101 KX',name:'Màu trắng',brand:null,
+    match_count:6,purchase_unit:'Lít',unit_price:343000,price_varies:false};
+  const h=harness([white],'0','0101');await h.searchItems();
+  assert.equal(h.results.innerHTML.match(/role="option"/g).length,1);
+  assert.match(h.results.innerHTML,/1300-0101 KX · ĐVT mua: Lít/);
+  h.context.choosePurchaseMaterial(h.row,white.id);
+  assert.equal(h.search.value,'Màu trắng');
+  assert.equal(h.fields['.purchase-entry-code'].value,white.code);
+  assert.equal(h.fields['.purchase-entry-unit'].value,'Lít');
+  assert.equal(h.fields['.purchase-entry-price'].value,343000);
+});
+
+test('mixed prices require an explicit price, discard a previous autofill and keep manual prices',async()=>{
+  const mixed={...product,id:'group:product:mixed',brand:null,match_count:2,unit_price:null,price_varies:true};
+  const h=harness([product,mixed]);await h.searchItems();
+  assert.match(h.results.innerHTML,/Nhiều giá mua/);
+  h.context.choosePurchaseMaterial(h.row,product.id);
+  h.context.choosePurchaseMaterial(h.row,mixed.id);
+  assert.equal(h.fields['.purchase-entry-price'].value,'');
+  const manual=harness([mixed],'50000');await manual.searchItems();
+  manual.context.choosePurchaseMaterial(manual.row,mixed.id);
+  assert.equal(manual.fields['.purchase-entry-price'].value,'50000');
+});
+
+test('a brand-specific search still selects the exact colour SKU and its own price',async()=>{
   const mb={...product,id:'product:colour-mb',code:'1300-1001 C',name:'Màu vàng',brand:'NANO10 MB',purchase_unit:'Lít',unit_price:123456};
   const mn={...mb,id:'product:colour-mn',brand:'NANO10 MN',unit_price:127800};
-  const h=harness([mb,mn],'0','1300');await h.searchItems();
-  assert.equal(h.requests[0].query,'1300');
+  const h=harness([mn],'0','1300 nano10 mn');await h.searchItems();
+  assert.equal(h.requests[0].query,'1300 nano10 mn');
   assert.equal(h.row.dataset.mode,'material');
-  assert.match(h.results.innerHTML,/NANO10 MB/);
+  assert.doesNotMatch(h.results.innerHTML,/NANO10 MB/);
   assert.match(h.results.innerHTML,/NANO10 MN/);
   h.context.choosePurchaseMaterial(h.row,mn.id);
   assert.equal(h.row.dataset.catalogId,mn.id);
