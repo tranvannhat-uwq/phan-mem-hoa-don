@@ -1,8 +1,9 @@
 import { state } from '../state.js';
+import { confirmWarehouseDelete, closeDeleteDialog } from './tn-delete.js?v=20261230-tn-delete-v1';
 import { safeCreateIcons, showToast } from '../utils.js';
-import { inventoryGateway } from '../services/inventory.js?v=20261230-tn-menu-v1';
-import { estimateInventoryUsage, validateInventoryDocument, INVENTORY_CACHE_MS, inventoryPreview, inventoryRange, inventoryReference, INVENTORY_PAGE_SIZE, INVENTORY_STOCK_PAGE_SIZE } from '../domain/inventory.js?v=20261230-tn-menu-v1';
-import { setupInputPicker } from './input-picker.js?v=20261230-tn-menu-v1';
+import { inventoryGateway } from '../services/inventory.js?v=20261230-tn-delete-v1';
+import { estimateInventoryUsage, validateInventoryDocument, INVENTORY_CACHE_MS, inventoryPreview, inventoryRange, inventoryReference, INVENTORY_PAGE_SIZE, INVENTORY_STOCK_PAGE_SIZE } from '../domain/inventory.js?v=20261230-tn-delete-v1';
+import { setupInputPicker } from './input-picker.js?v=20261230-tn-delete-v1';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const quantity = value => Number(value || 0).toLocaleString('vi-VN', { maximumFractionDigits: 4 });
@@ -37,6 +38,7 @@ function sessionScope() {
   return state.currentUser ? `${state.currentUser.authUserId || state.currentUser.id}:${state.currentUser.role}` : '';
 }
 export function resetInventoryPanel() {
+  closeDeleteDialog();
   actorScope = ''; filters = stockFilters();
   previousStock = null; historyFilters = movementFilters(); lastSummary = null; targetLabel = ''; cursors = [null]; page = 0;
   loaded = null; loadedAt = 0; loading = false; errorText = ''; draft = null; attemptedRequest = null; saving = false; switchingSync = false;
@@ -143,6 +145,7 @@ function stockRow(row, control) {
         : `<button class="tn-link" data-inventory-count="${key}">Kiểm kê</button>`}
       <button class="tn-link" data-tn-history="${key}">Lịch sử</button>
       ${row.is_active ? ['receipt','issue'].map((action,i)=>`<button class="tn-icon" data-inventory-action="${action}" data-tn-id="${key}" title="${kinds[action]}" aria-label="${kinds[action]} ${escape(row.sku)}"><i data-lucide="${i?'minus':'plus'}"></i></button>`).join('') : ''}
+      ${row.southern ? '' : `<button type="button" class="tn-link tn-delete" data-inventory-action="delete" data-tn-id="${key}" aria-label="Xóa sản phẩm ${escape(row.sku)}">Xóa</button>`}
     </div></td></tr>`;
 }
 
@@ -333,6 +336,14 @@ function onClick(event) {
   if (id && !row) return;
   if (tnHistory) return changeView('movements',row);
   if (inventoryCount) return openDocument('count',row);
+  if (action==='delete' && row && filters.mode==='stock') {
+    return confirmWarehouseDelete(row, () => {
+      inventoryGateway.clear();
+      if (filters.brand && !state.products.some(p => p.brand===filters.brand)) filters.brand='';
+      restart(true);
+      renderInventoryPanel();
+    });
+  }
   if (action==='back') return changeView('stock');
   if (action==='unpin' || action==='clear') {
     filters = filters.mode==='stock' ? stockFilters() : movementFilters();

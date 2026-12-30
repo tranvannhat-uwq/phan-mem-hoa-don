@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261230-tn-menu-v1';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261230-tn-delete-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
@@ -8,16 +8,16 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261230-tn-menu-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261230-tn-menu-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261230-tn-delete-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261230-tn-delete-v1';
 import { collectAllPages } from '../domain/pagination.js';
 import { createListReader } from './list-delta.js';
-import { createEgressMeter } from '../domain/egress-metrics.js?v=20261230-tn-menu-v1';
-import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261230-tn-menu-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261230-tn-menu-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261230-tn-menu-v1';
+import { createEgressMeter } from '../domain/egress-metrics.js?v=20261230-tn-delete-v1';
+import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261230-tn-delete-v1';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261230-tn-delete-v1';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261230-tn-delete-v1';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261230-tn-menu-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261230-tn-delete-v1';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -1889,7 +1889,7 @@ export function applyProductRealtimePayload(payload = {}) {
     remaining.sort((a, b) => String(a.code || '').localeCompare(String(b.code || ''), 'vi'));
   }
   state.products = remaining;
-  localStorage.setItem('billing_system_products', JSON.stringify(state.products));
+  writeLocalJsonCache('billing_system_products', state.products);
   return true;
 }
 
@@ -3429,6 +3429,33 @@ export async function dbRenameBrandProducts(brandId, oldName, newName) {
     showToast('Đã đổi tên hãng nhưng chưa thể cập nhật các sản phẩm trên đám mây: ' + err.message, 'danger');
     return false;
   }
+}
+
+export async function dbDeleteThaiNguyenItem(input) {
+  const user = state.currentUser, client = supabaseClient;
+  if (!['admin','accounting'].includes(user?.role)) throw new Error('Chỉ Admin và Kế toán được xóa mã kho.');
+  if (!isCloudActive || !client || tableProductsName !== 'products') throw new Error('Cần kết nối đúng kho trên đám mây để xóa.');
+  const unknown = 'Chưa xác nhận được kết quả xóa. Hãy tải lại danh sách trước khi thử lại.';
+  let result;
+  try {
+    result = await client.rpc('rpc_tn_delete_item', {p_input:input});
+  } catch { throw new Error(unknown); }
+  if (user !== state.currentUser || client !== supabaseClient) throw new Error('Phiên làm việc đã thay đổi.');
+  const {data,error} = result;
+  if (error) {
+    if (error.code === 'PGRST202') throw new Error('Máy chủ chưa cập nhật chức năng xóa mã kho.');
+    if (error.code === '42501') throw new Error('Tài khoản không có quyền xóa mã kho.');
+    throw new Error(error.code === 'P0001' ? error.message : unknown);
+  }
+  if (!data?.deleted || data.id !== input.id || data.kind !== input.kind) throw new Error(unknown);
+  if (input.kind === 'sku') {
+    invalidateAuthorizedPricingRevision();
+    for (const key of ['priceListItems','allPriceListItems']) {
+      state[key] = state[key].filter(item => (item.variantId || item.productId) !== input.id);
+    }
+    applyProductRealtimePayload({eventType:'DELETE',old:{id:input.id}});
+  }
+  return data;
 }
 
 export async function dbDeleteProduct(code, brand) {

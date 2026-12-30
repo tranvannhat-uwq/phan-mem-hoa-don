@@ -1,7 +1,8 @@
 import { state } from '../state.js';
+import { confirmWarehouseDelete, closeDeleteDialog } from './tn-delete.js?v=20261230-tn-delete-v1';
 import { showToast, safeCreateIcons, formatDateTime } from '../utils.js';
-import { bomGateway } from '../services/bom.js?v=20261230-tn-menu-v1';
-import { setupInputPicker } from './input-picker.js?v=20261230-tn-menu-v1';
+import { bomGateway } from '../services/bom.js?v=20261230-tn-delete-v1';
+import { setupInputPicker } from './input-picker.js?v=20261230-tn-delete-v1';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const number=value=>Number(value||0).toLocaleString('vi-VN',{maximumFractionDigits:4});
@@ -24,6 +25,7 @@ const canEditItem=()=>['admin','accounting'].includes(state.currentUser?.role);
 
 let itemKind='',recipeStatus='';
 export function resetBomPanel(){
+  closeDeleteDialog();
   requestId++;loading=false;busy=false;actor='';errorText='';data=null;page=0;cursors=[null];query='';mode='items';
   itemKind='';recipeStatus='';
   modal?.remove();modal=null;host?.remove();host=null;bomGateway.clear();
@@ -122,6 +124,7 @@ function itemRow(row){
       ${row.is_active?`<button type="button" class="btn btn-secondary btn-sm" data-bom="post-item" data-id="${id}">Phiếu vật tư</button>
       <button type="button" class="btn btn-secondary btn-sm" data-bom="count-item" data-id="${id}" aria-label="Kiểm kê tồn ${code}">Kiểm kê</button>`:''}
       ${canEditItem()?`<button type="button" class="btn btn-secondary btn-sm" data-bom="edit-item" data-id="${id}" aria-label="Sửa vật tư ${code}">Sửa</button>`:''}
+      ${canEditItem()?`<button type="button" class="btn btn-sm tn-delete" data-bom="delete-item" data-id="${id}" aria-label="Xóa vật tư ${code}">Xóa</button>`:''}
     </div></td></tr>`;
 }
 function draw(){
@@ -188,6 +191,10 @@ async function onClick(event){
   if(action==='new-item')return itemEditor();
   if(action==='edit-unit'&&row)return unitEditor(row);
   if(action==='edit-item'&&row)return itemEditor(row);
+  if(action==='delete-item'&&row&&mode==='items')return confirmWarehouseDelete(row,()=>{
+    bomGateway.clear();
+    restart(true);
+  });
   if(action==='post-item'&&row)return itemPostEditor(row);
   if(action==='count-item'&&row)return itemPostEditor(row,true);
   if(action==='new-recipe')return recipeEditor();
