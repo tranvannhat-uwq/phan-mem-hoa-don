@@ -34,7 +34,7 @@ before(async()=>{
     ('accounting','${accounting}','accounting','Accounting','accounting'),
     ('sale','${sale}','sale','Sale','sale');
     INSERT INTO public.products(id,code,brand,name,package_type) VALUES('sku-a','A-LON','TEST','Sơn A','Lon');`);
-  for(const name of ['0088_integrated_inventory_free_budget.sql','0089_inventory_sync_toggle.sql','0091_inventory_page_limit.sql','0092_bom_two_stage.sql','0093_bom_item_unit_edit.sql','0094_repair_bom_item_unit_edit.sql','0101_product_packaging_items.sql'])
+  for(const name of ['0088_integrated_inventory_free_budget.sql','0089_inventory_sync_toggle.sql','0091_inventory_page_limit.sql','0092_bom_two_stage.sql','0093_bom_item_unit_edit.sql','0094_repair_bom_item_unit_edit.sql','0101_product_packaging_items.sql','0163_bom_accounting_edit.sql'])
     try{await db.exec(await read(name));}catch(error){throw new Error(`${name}: ${error.message}\n${error.where||''}`);}
 });
 after(async()=>{if(db)await db.close();});
@@ -181,4 +181,37 @@ test('product packaging is seeded per SKU and can be replenished without changin
   assert.equal(retained.name,'Vỏ đã hiệu chỉnh');
   assert.equal(retained.purchase_unit,'kiện');
   assert.equal(Number(retained.purchase_to_base),12);
+});
+
+test('accounting edits existing materials and reconciles stock through guarded count documents',async()=>{
+  const input={code:'DEMO-RAW',name:'Vật tư thử',kind:'raw',baseUnit:'kg',purchaseUnit:'bao',purchaseToBase:25};
+  await role(admin);
+  const {id}=await rpc('rpc_bom_save_item',input);
+  const edit={...input,id,code:'DEMO-2196',name:'Vật tư đã sửa',baseUnit:'g',purchaseToBase:25000};
+  const readItem=async()=>(await rpc('rpc_bom_window',{mode:'items',query:'demo-2196'})).rows[0];
+  await role(sale);
+  await assert.rejects(rpc('rpc_bom_save_item',edit),/Chỉ Admin/);
+  await role(accounting);
+  await assert.rejects(rpc('rpc_bom_save_item',{...edit,id:''}),/Chỉ Admin/);
+  await assert.rejects(rpc('rpc_bom_save_item',{...edit,isActive:false}),/Chỉ Admin/);
+  await assert.rejects(rpc('rpc_bom_save_draft',{}),/Chỉ Admin/);
+  assert.equal((await rpc('rpc_bom_save_item',edit)).id,id);
+  const item=await readItem();
+  assert.equal(item.name,edit.name);
+  assert.equal(item.base_unit,'g');
+  assert.equal(Number(item.quantity),0);
+  const count=(expectedQuantity,quantity)=>rpc('rpc_bom_post_item',{itemId:id,kind:'count',unit:'base',requestKey:randomUUID(),expectedQuantity,quantity});
+  await count(0,12.5);
+  await assert.rejects(count(0,1),/Tồn vật tư đã thay đổi/);
+  await assert.rejects(rpc('rpc_bom_save_item',{...edit,baseUnit:'kg',purchaseToBase:25}),/đã phát sinh/);
+  await rpc('rpc_bom_save_item',{...edit,name:'Tên cập nhật',quantity:99});
+  assert.equal(Number((await readItem()).quantity),12.5);
+  await count(12.5,0);
+  assert.equal(Number((await readItem()).quantity),0);
+  await role(admin);
+  await rpc('rpc_bom_save_item',{...edit,isActive:false});
+  await role(accounting);
+  await rpc('rpc_bom_save_item',edit);
+  assert.equal((await readItem()).is_active,false);
+  await assert.rejects(rpc('rpc_bom_save_item',{...edit,isActive:true}),/Chỉ Admin/);
 });

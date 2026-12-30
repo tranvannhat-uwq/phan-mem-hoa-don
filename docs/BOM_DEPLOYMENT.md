@@ -30,7 +30,10 @@ bảng đơn hoặc sản phẩm.
   phân, toàn bộ lệnh rollback. `requestKey` chống ghi trùng khi thử lại. Ledger
   SKU dùng `inventory_movements` hiện có với `kind='production'`; bán hàng tiếp
   tục trừ SKU như trước. Không tự trừ nguyên liệu khi bán hàng.
-- Admin cấu hình và áp dụng BOM. Admin/Kế toán ghi phiếu vật tư và lệnh sản
+- Từ migration `0163_bom_accounting_edit.sql`, kế toán được sửa vật tư có sẵn.
+  Chỉ admin được thêm, ngừng hoặc kích hoạt vật tư, cấu hình và áp dụng công thức BOM.
+  Nút **Kiểm kê** ghi phiếu theo tổng thực đếm bằng đơn vị gốc. Nếu số tồn thay đổi
+  trong lúc nhập, cần tải lại trước khi ghi phiếu. Admin/Kế toán ghi phiếu vật tư và lệnh sản
   xuất. Sale/anon không đọc hoặc ghi qua các bảng/RPC BOM. Tất cả bảng bật RLS
   và thu hồi quyền truy cập bảng trực tiếp.
 - Công thức/nguyên liệu/sản xuất cũ trong `goods.js` không được nhập tự động

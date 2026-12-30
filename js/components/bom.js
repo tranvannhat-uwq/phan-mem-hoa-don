@@ -1,7 +1,7 @@
 import { state } from '../state.js';
 import { showToast, safeCreateIcons, formatDateTime } from '../utils.js';
-import { bomGateway } from '../services/bom.js?v=20261230-tn-v1';
-import { setupInputPicker } from './input-picker.js?v=20261230-tn-v1';
+import { bomGateway } from '../services/bom.js?v=20261230-bom-v1';
+import { setupInputPicker } from './input-picker.js?v=20261230-bom-v1';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const number=value=>Number(value||0).toLocaleString('vi-VN',{maximumFractionDigits:4});
@@ -20,6 +20,7 @@ let host=null, modal=null, mode='items', query='', page=0, cursors=[null], data=
 let loading=false, busy=false, requestId=0, actor='', errorText='';
 const session=()=>state.currentUser?`${state.currentUser.authUserId||state.currentUser.id}:${state.currentUser.role}`:'';
 const admin=()=>state.currentUser?.role==='admin';
+const canEditItem=()=>['admin','accounting'].includes(state.currentUser?.role);
 
 export function resetBomPanel(){
   requestId++;loading=false;busy=false;actor='';errorText='';data=null;page=0;cursors=[null];query='';mode='items';
@@ -29,7 +30,7 @@ export function resetBomPanel(){
 }
 export function openBomPanel(){
   const panel=document.getElementById('inventory-panel');
-  if(!panel||!['admin','accounting'].includes(state.currentUser?.role))return;
+  if(!panel||!canEditItem())return;
   if(host){host.hidden=false;document.getElementById('inventory-stock-view').hidden=true;return;}
   actor=session();panel.dataset.bomOpen='true';document.getElementById('inventory-stock-view').hidden=true;
   host=document.createElement('section');host.id='bom-panel';host.className='bom-panel';
@@ -46,8 +47,33 @@ export function openBomPanel(){
     <div class="inventory-pagination"><span id="bom-page-label"></span><div class="inventory-actions"><button type="button" class="btn btn-secondary" data-bom="previous">Trang trước</button><button type="button" class="btn btn-secondary" data-bom="next">Trang sau</button></div></div>`;
   panel.insertBefore(host,panel.querySelector('#inventory-stock-view'));
   host.addEventListener('click',onClick);
-  host.querySelector('#bom-search-form').addEventListener('submit',event=>{event.preventDefault();query=new FormData(event.target).get('query').trim();restart();});
+  const search=host.querySelector('#bom-search-form');
+  search.addEventListener('submit',event=>{event.preventDefault();query=search.elements.query.value.trim();restart(true);});
+  search.elements.query.addEventListener('input',event=>{
+    if(query&&!event.target.value){query='';restart();}
+  });
   draw();void load();
+}
+function emptyResults(){
+  if(errorText)return '';
+  if(mode!=='items')return 'Chưa có dữ liệu trong phạm vi đang xem.';
+  if(!query)return 'Chưa có vật tư trong danh mục.';
+  return `Không tìm thấy vật tư nào có mã hoặc tên chứa “${esc(query)}”.
+    <button type="button" class="btn btn-secondary btn-sm" data-bom="clear-query">Xem tất cả vật tư</button>`;
+}
+function itemRow(row){
+  const id=esc(row.id), code=esc(row.code);
+  return `<tr>
+    <td><span class="bom-cell-main"><strong>${code}</strong><small>${esc(row.name)}${row.is_active?'':' · Ngừng sử dụng'}</small></span></td>
+    <td>${esc(names[row.kind])}</td>
+    <td><span class="bom-unit-cell"><strong>${esc(row.base_unit)}</strong>${canEditItem()?`<button type="button" class="btn btn-secondary btn-sm" data-bom="edit-unit" data-id="${id}" aria-label="Đổi đơn vị gốc ${code}">Đổi</button>`:''}</span></td>
+    <td><strong>${number(row.quantity)}</strong></td>
+    <td>1 ${esc(row.purchase_unit)} = ${number(row.purchase_to_base)} ${esc(row.base_unit)}</td>
+    <td><div class="inventory-actions">
+      ${row.is_active?`<button type="button" class="btn btn-secondary btn-sm" data-bom="post-item" data-id="${id}">Phiếu vật tư</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-bom="count-item" data-id="${id}" aria-label="Kiểm kê tồn ${code}">Kiểm kê</button>`:''}
+      ${canEditItem()?`<button type="button" class="btn btn-secondary btn-sm" data-bom="edit-item" data-id="${id}" aria-label="Sửa vật tư ${code}">Sửa</button>`:''}
+    </div></td></tr>`;
 }
 function draw(){
   if(!host)return;
@@ -61,14 +87,14 @@ function draw(){
     ? admin()?'<button type="button" class="btn btn-primary" data-bom="new-item">Thêm vật tư</button>':''
     : mode==='recipes'&&admin()?'<button type="button" class="btn btn-primary" data-bom="new-recipe">Tạo BOM</button>':'';
   host.querySelector('#bom-head').innerHTML=mode==='items'
-    ? '<tr><th>Mã / Tên</th><th>Loại</th><th>Đơn vị gốc</th><th>Tồn</th><th>Quy đổi mua</th><th></th></tr>'
+    ? '<tr><th>Mã / Tên</th><th>Loại</th><th>Đơn vị gốc</th><th>Tồn</th><th>Quy đổi mua</th><th>Thao tác</th></tr>'
     : mode==='recipes'?'<tr><th>Đầu ra</th><th>Phiên bản</th><th>Trạng thái</th><th>Sản lượng chuẩn</th><th></th></tr>'
       :'<tr><th>Ngày</th><th>Đầu ra</th><th>Phiên bản</th><th>Sản lượng</th><th></th></tr>';
   const rows=data?.rows||[];
   host.querySelector('#bom-body').innerHTML=loading?`<tr><td colspan="6" class="inventory-empty">Đang tải BOM…</td></tr>`
-    :!rows.length?`<tr><td colspan="6" class="inventory-empty">Chưa có dữ liệu trong phạm vi đang xem.</td></tr>`
+    :!rows.length?`<tr><td colspan="6" class="inventory-empty">${emptyResults()}</td></tr>`
       :rows.map(row=>mode==='items'
-        ? `<tr><td><span class="bom-cell-main"><strong>${esc(row.code)}</strong><small>${esc(row.name)}${row.is_active?'':' · Ngừng sử dụng'}</small></span></td><td>${esc(names[row.kind])}</td><td><span class="bom-unit-cell"><strong>${esc(row.base_unit)}</strong>${admin()?`<button type="button" class="btn btn-secondary btn-sm" data-bom="edit-unit" data-id="${esc(row.id)}" aria-label="Đổi đơn vị gốc ${esc(row.code)}">Đổi</button>`:''}</span></td><td><strong>${number(row.quantity)}</strong></td><td>1 ${esc(row.purchase_unit)} = ${number(row.purchase_to_base)} ${esc(row.base_unit)}</td><td><div class="inventory-actions"><button class="btn btn-secondary btn-sm" data-bom="post-item" data-id="${esc(row.id)}">Phiếu vật tư</button>${admin()?`<button class="btn btn-secondary btn-sm" data-bom="edit-item" data-id="${esc(row.id)}">Sửa</button>`:''}</div></td></tr>`
+        ? itemRow(row)
         :mode==='recipes'
           ? `<tr><td><span class="bom-cell-main"><strong>${esc(row.output_name||row.output_id)}</strong><small>${esc(names[row.output_kind])} · ${esc(row.output_id)}</small></span></td><td>v${number(row.version)}</td><td>${esc(statuses[row.status])}</td><td>${number(row.output_quantity)}</td><td><div class="inventory-actions"><button class="btn btn-secondary btn-sm" data-bom="detail" data-id="${esc(row.id)}">Xem</button>${admin()?`<button class="btn btn-secondary btn-sm" data-bom="edit-recipe" data-id="${esc(row.id)}">${row.status==='draft'?'Sửa nháp':'Tạo phiên bản'}</button>`:''}${admin()&&row.status==='draft'?`<button class="btn btn-primary btn-sm" data-bom="publish" data-id="${esc(row.id)}">Áp dụng</button>`:''}${row.status==='released'?`<button class="btn btn-primary btn-sm" data-bom="run" data-id="${esc(row.id)}">Sản xuất</button>`:''}</div></td></tr>`
           :`<tr><td>${esc(formatDateTime(row.created_at))}</td><td>${esc(names[row.output_kind])} · ${esc(row.output_id)}</td><td>v${number(row.version)}</td><td>${number(row.output_quantity)}</td><td><button class="btn btn-secondary btn-sm" data-bom="run-detail" data-id="${esc(row.id)}">Xem</button></td></tr>`).join('');
@@ -86,12 +112,13 @@ async function load(force=false){
   }catch(error){if(id===requestId&&scope===session()){data=null;errorText=error.message;}}
   finally{if(id===requestId&&scope===session()){loading=false;draw();}}
 }
-function restart(){requestId++;loading=false;errorText='';page=0;cursors=[null];data=null;void load();}
+function restart(force=false){requestId++;loading=false;errorText='';page=0;cursors=[null];data=null;void load(force);}
 async function mutate(action){if(busy)return;busy=true;draw();try{await action();restart();}catch(error){showToast(error.message,'danger');}finally{busy=false;draw();}}
 async function onClick(event){
   const button=event.target.closest('button');if(!button||button.disabled||busy)return;
   if(button.dataset.bomView){mode=button.dataset.bomView;query='';host.querySelector('[name="query"]').value='';restart();return;}
   const action=button.dataset.bom;
+  if(action==='clear-query'){query='';host.querySelector('[name="query"]').value='';restart(true);return;}
   if(action==='close'){
     resetBomPanel();
     document.querySelector('#inventory-panel [data-inventory-action="refresh"]')?.click();
@@ -104,6 +131,7 @@ async function onClick(event){
   if(action==='edit-unit'&&row)return unitEditor(row);
   if(action==='edit-item'&&row)return itemEditor(row);
   if(action==='post-item'&&row)return itemPostEditor(row);
+  if(action==='count-item'&&row)return itemPostEditor(row,true);
   if(action==='new-recipe')return recipeEditor();
   if(action==='run-detail'&&row){
     try{
@@ -152,7 +180,7 @@ function openModal(title,body,onSubmit,options={}){
   return currentModal;
 }
 function itemEditor(row,options={}){
-  if(!admin())return;
+  if(row ? !canEditItem() : !admin())return;
   const kindOptions=options.kindOnly?`<option value="${esc(options.kindOnly)}">${esc(names[options.kindOnly])}</option>`:['raw','packaging','semi'].map(kind=>`<option value="${kind}" ${row?.kind===kind?'selected':''}>${names[kind]}</option>`).join('');
   const form=openModal(options.kindOnly==='semi'?'Thêm bán thành phẩm':row?'Sửa vật tư':'Thêm vật tư',`
     ${options.kindOnly?'<p class="bom-quick-item-intro">Tạo mục đầu ra trong danh sách vật tư, rồi quay lại công thức đang nhập.</p>':''}
@@ -162,13 +190,13 @@ function itemEditor(row,options={}){
     <div class="bom-grid"><label>Đơn vị gốc<input class="form-control" name="baseUnit" data-unit-picker maxlength="24" placeholder="gam, kg, lít, cái…" required value="${esc(row?.base_unit)}"></label>
     <label>Đơn vị mua<input class="form-control" name="purchaseUnit" maxlength="24" placeholder="bao, thùng…" required value="${esc(row?.purchase_unit)}"></label>
     <label>1 đơn vị mua = số đơn vị gốc<input class="form-control" name="purchaseToBase" type="number" min="0.0001" step="0.0001" required value="${esc(row?.purchase_to_base??1)}"></label></div>
-    ${row?`<label><input type="checkbox" name="isActive" ${row.is_active?'checked':''}> Đang sử dụng</label>`:''}
+    ${row&&admin()?`<label><input type="checkbox" name="isActive" ${row.is_active?'checked':''}> Đang sử dụng</label>`:''}
     <small>Đổi đơn vị chỉ áp dụng khi vật tư chưa có phiếu và chưa được dùng trong BOM. Hệ số mua tự quy đổi giữa mg/g/kg hoặc ml/l; đơn vị khác cần nhập hệ số phù hợp.</small>`,async element=>{
       const fields=new FormData(element);
       const code=String(fields.get('code')).trim(),name=String(fields.get('name')).trim();
       const result=await bomGateway.saveItem({id:row?.id,code,name,
         kind:fields.get('kind'),baseUnit:String(fields.get('baseUnit')).trim(),purchaseUnit:String(fields.get('purchaseUnit')).trim(),
-        purchaseToBase:Number(fields.get('purchaseToBase')),isActive:row?fields.has('isActive'):true});
+        purchaseToBase:Number(fields.get('purchaseToBase')),isActive:admin()?(row?fields.has('isActive'):true):undefined});
       if(options.kindOnly==='semi'&&!result?.id)throw new Error('Đã lưu nhưng không nhận được mã vật tư để chọn vào BOM.');
       showToast(options.kindOnly==='semi'?'Đã tạo bán thành phẩm.':'Đã lưu vật tư.','success');
       return {id:result.id,code,name};
@@ -186,7 +214,7 @@ function itemEditor(row,options={}){
   return form;
 }
 function unitEditor(row){
-  if(!admin())return;
+  if(!canEditItem())return;
   const form=openModal(`Đổi đơn vị gốc · ${row.code}`,`
     <p>Vật tư <strong>${esc(row.name)}</strong> · tồn hiện tại ${number(row.quantity)} ${esc(row.base_unit)}. Chỉ đổi trước khi ghi phiếu hoặc dùng vật tư trong BOM.</p>
     <label>Đơn vị gốc<input class="form-control" name="baseUnit" data-unit-picker maxlength="24" required value="${esc(row.base_unit)}" autocomplete="off"></label>
@@ -203,25 +231,40 @@ function unitEditor(row){
     factorField.value=converted===null?'':converted;
   });
 }
-function itemPostEditor(row){
+function itemPostEditor(row,countOnly=false){
+  if(!canEditItem()||!row.is_active)return;
   const key=crypto.randomUUID();
-  const shell=openModal(`Phiếu vật tư · ${row.code}`,`
+  const shell=openModal(`${countOnly?'Kiểm kê tồn':'Phiếu vật tư'} · ${row.code}`,`
     <p>${esc(row.name)} · tồn hiện tại <strong>${number(row.quantity)} ${esc(row.base_unit)}</strong></p>
-    <label>Loại phiếu<select class="form-control" name="kind"><option value="receipt">Nhập</option><option value="issue">Xuất</option><option value="count">Kiểm kê tồn thực tế</option></select></label>
-    <label>Số lượng<input class="form-control" name="quantity" type="number" min="0" step="0.0001" max="100000000" required></label>
+    ${countOnly?'':`<label>Loại phiếu<select class="form-control" name="kind"><option value="receipt">Nhập</option><option value="issue">Xuất</option><option value="count">Kiểm kê tồn thực tế</option></select></label>`}
+    <label>${countOnly?`Tổng số thực đếm (${esc(row.base_unit)})`:'Số lượng'}<input class="form-control" name="quantity" type="number" min="0" step="0.0001" max="100000000" required></label>
+    ${countOnly?'<small>Nhập tổng tồn thực tế, kể cả khi bằng 0. Hệ thống sẽ ghi phiếu cho phần chênh lệch.</small><p role="status" data-count-preview></p>':`
     <label>Đơn vị nhập<select class="form-control" name="unit"><option value="base">${esc(row.base_unit)} (đơn vị gốc)</option><option value="purchase">${esc(row.purchase_unit)} (× ${number(row.purchase_to_base)})</option></select></label>
-    <small>Kiểm kê dùng đơn vị gốc và so với tồn đang hiển thị. Bán thành phẩm nhập qua lệnh sản xuất.</small>`,async form=>{
-      const fields=new FormData(form),kind=fields.get('kind');
+    <small>Kiểm kê dùng đơn vị gốc và so với tồn đang hiển thị. Bán thành phẩm nhập qua lệnh sản xuất.</small>`}`,async form=>{
+      const fields=new FormData(form),kind=countOnly?'count':fields.get('kind');
       if(row.kind==='semi'&&kind==='receipt')throw new Error('Bán thành phẩm chỉ nhập qua lệnh sản xuất.');
       await bomGateway.postItem({requestKey:key,itemId:row.id,kind,quantity:Number(fields.get('quantity')),
         expectedQuantity:kind==='count'?Number(row.quantity):undefined,unit:kind==='receipt'?fields.get('unit'):'base'});
       showToast('Đã ghi phiếu vật tư.','success');
     });
-  if(row.kind==='semi')shell.querySelector('[name="kind"] option[value="receipt"]').remove();
-  shell.querySelector('[name="kind"]').onchange=event=>{
-    shell.querySelector('[name="unit"]').disabled=event.target.value!=='receipt';
-    if(event.target.value!=='receipt')shell.querySelector('[name="unit"]').value='base';
+  if(countOnly){
+    const field=shell.querySelector('[name="quantity"]');
+    shell.querySelector('[type="submit"]').textContent='Lưu kiểm kê';
+    field.oninput=()=>{
+      const delta=Number((field.valueAsNumber-Number(row.quantity)).toFixed(4));
+      shell.querySelector('[data-count-preview]').textContent=field.validity.valid?
+        `Chênh lệch ${delta>0?'+':''}${number(delta)} ${row.base_unit}`:'';
+    };
+    field.focus();
+    return;
+  }
+  const kindField=shell.querySelector('[name="kind"]');
+  if(row.kind==='semi')kindField.querySelector('option[value="receipt"]').remove();
+  kindField.onchange=()=>{
+    shell.querySelector('[name="unit"]').disabled=kindField.value!=='receipt';
+    if(kindField.value!=='receipt')shell.querySelector('[name="unit"]').value='base';
   };
+  kindField.onchange();
 }
 function recipeDetail(recipe){
   openModal(`BOM v${recipe.version} · ${statuses[recipe.status]}`,`
