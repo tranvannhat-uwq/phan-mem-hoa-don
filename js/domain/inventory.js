@@ -4,6 +4,21 @@ export const INVENTORY_CACHE_MS = 60_000;
 export const INVENTORY_READ_BUDGET = 400_000_000;
 export const INVENTORY_MAX_RESPONSE_BYTES = 32_768;
 
+export function inventoryRange(today, days) {
+  const start = new Date(today + 'T00:00:00Z');
+  start.setUTCDate(start.getUTCDate() - days + 1);
+  return {start:start.toISOString().slice(0,10), end:today};
+}
+
+// Match the four decimal places stored in inventory_balances.
+export function inventoryPreview(kind, before, input) {
+  if (input === '' || input == null || !Number.isFinite(Number(input))) return null;
+  const units = Math.round(Number(input)*10000);
+  const baseline = Math.round(Number(before)*10000);
+  const delta = kind==='count' ? units-baseline : kind==='issue' ? -units : units;
+  return {delta:delta/10000, after:(baseline+delta)/10000};
+}
+
 export function inventoryCycleStart(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
   const value = Object.fromEntries(parts.map(part => [part.type, part.value]));

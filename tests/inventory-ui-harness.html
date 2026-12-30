@@ -1,43 +1,50 @@
 <!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kiểm thử Quản lý kho — dữ liệu giả lập</title><link rel="stylesheet" href="../style.css">
-<script>window.__app_initialized = true;</script></head><body>
+<script src="../js/vendor/lucide.js"></script><script>window.__app_initialized = true;</script></head><body>
 <main style="width:100%;min-width:0;max-width:1200px;margin:auto;padding:24px"><p style="color:#2563eb;margin-bottom:20px">KIỂM THỬ · Dữ liệu giả lập · Không kết nối Supabase</p>
 <section id="inventory-panel" class="panel active"></section><output id="inventory-harness-calls" style="display:block;margin-top:20px"></output></main><div id="toast-container"></div>
 <script type="module">
 import { state } from '../js/state.js';
-import { inventoryGateway } from '../js/services/inventory.js?v=20261029-system-status-v2';
-import { bomGateway } from '../js/services/bom.js?v=20261029-system-status-v2';
-import { renderInventoryPanel, resetInventoryPanel } from '../js/components/inventory.js?v=20261029-system-status-v2';
+import { inventoryGateway } from '../js/services/inventory.js?v=20261230-tn-v1';
+import { bomGateway } from '../js/services/bom.js?v=20261230-tn-v1';
+import { renderInventoryPanel, resetInventoryPanel } from '../js/components/inventory.js?v=20261230-tn-v1';
 state.currentUser = {id:'test-admin', authUserId:'test-admin',role:new URLSearchParams(location.search).get('accounting')?'accounting':'admin'};
 state.currentTab = 'inventory-panel';
 const rows = Array.from({length:65},(_,i)=>({product_id:`sku-${String(i).padStart(3,'0')}`,sku:`SON-${String(i+1).padStart(3,'0')}-LON`,name:`Sơn kiểm thử ${i+1}`,brand:'Hãng kiểm thử',unit:'Lon',quantity:i===0?10:20,minimum_quantity:5,is_active:true}));
 state.products = rows.map(row=>({id:row.product_id,code:row.sku,name:row.name,brand:row.brand,packageType:'Lon',isActive:true}));
 const revisions=new Map();
-let reads=0;let posts=0;let active=false;let activatedAt=null;const movements=[];const seen=new Map();
+rows.forEach((r,i)=>{r.recorded=i<19;r.sync_active=i<5;if(i>=19||i===8)r.quantity=0;});
+let reads=0;let posts=0;let active=true;let activatedAt=new Date().toISOString();const movements=[];const seen=new Map();
 const stamp=()=>document.getElementById('inventory-harness-calls').textContent=`Số lần đọc: ${reads} · Số phiếu đã lưu: ${posts}`;
 inventoryGateway.read = async filters=>{
  reads++;stamp();
- const history=filters.mode==='movements'; const source=history?movements:[...rows].filter(row=>!filters.query||`${row.sku} ${row.name} ${row.brand}`.toLowerCase().includes(filters.query.toLowerCase())).filter(row=>!filters.lowOnly||row.quantity<=row.minimum_quantity);
+ const scopes={recorded:r=>r.recorded,automatic:r=>r.sync_active,low:r=>r.recorded&&r.quantity<=r.minimum_quantity,unrecorded:r=>!r.recorded,all:()=>true};
+ const summary=Object.fromEntries(Object.entries(scopes).map(([key,fn])=>[key,rows.filter(fn).length]));
+ const today=new Date().toISOString().slice(0,10);
+ const history=filters.mode==='movements';
+ const source=(history?movements:rows.filter(scopes[filters.scope||'all'])).filter(r=>
+   (!filters.productId||r.product_id===filters.productId)&&(!filters.kind||filters.kind===r.kind)&&(!filters.brand||filters.brand===r.brand)&&
+   (!filters.query||[r.sku,r.name,r.brand,r.document_id,r.note].join(' ').toLowerCase().includes(filters.query.toLowerCase())));
  const filtered=filters.cursor?source.filter(row=>history?row.id<Number(filters.cursor):row.product_id>filters.cursor):source;
  const limit=filters.limit||50;const page=filtered.slice(0,limit);
- return {rows:page.map(row=>({...row,sync_active:row.sync_active||false})),hasMore:filtered.length>limit,nextCursor:filtered.length>limit?(history?page.at(-1).id:page.at(-1).product_id):null,control:{activatedAt,syncAvailable:true,syncEnabled:active,syncMode:'selected',productSyncAvailable:true,pendingOrders:0},usage:{databaseBytes:185000000,moduleBytes:512000,budgetUsed:reads*24000,budgetLimit:400000000,cycleStart:'2026-09-21'}};
+ return {summary,today,start:filters.start||today,end:filters.end||today,rows:page.map(row=>({...row,sync_active:row.sync_active||false})),hasMore:filtered.length>limit,nextCursor:filtered.length>limit?(history?page.at(-1).id:page.at(-1).product_id):null,control:{activatedAt,syncAvailable:true,syncEnabled:active,syncMode:'selected',productSyncAvailable:true,pendingOrders:0},usage:{databaseBytes:185000000,moduleBytes:512000,budgetUsed:reads*24000,budgetLimit:400000000,cycleStart:'2026-09-21'}};
 };
 inventoryGateway.post = async input=>{
  if(seen.has(input.requestKey))return seen.get(input.requestKey);
  for(const item of input.items){const row=rows.find(row=>row.product_id===item.productId);if(input.kind==='count'&&row.quantity!==item.expectedQuantity)throw new Error('Tồn kho đã thay đổi. Tải lại trước khi kiểm kê.');if(input.kind==='issue'&&row.quantity<item.quantity)throw new Error('Không đủ tồn kho.');}
- for(const item of input.items){const row=rows.find(row=>row.product_id===item.productId);const delta=input.kind==='count'?item.quantity-row.quantity:input.kind==='issue'?-item.quantity:item.quantity;row.quantity+=delta;if(input.kind==='count')row.minimum_quantity=item.minimumQuantity;movements.unshift({...row,id:movements.length+1,delta,balance_after:row.quantity,kind:input.kind,document_id:`TEST-${posts+1}`,note:input.note,created_at:new Date().toISOString()});}
+ for(const item of input.items){const row=rows.find(row=>row.product_id===item.productId);const delta=input.kind==='count'?item.quantity-row.quantity:input.kind==='issue'?-item.quantity:item.quantity;row.quantity+=delta;row.recorded=true;if(input.kind==='count')row.minimum_quantity=item.minimumQuantity;movements.unshift({...row,id:movements.length+1,delta,balance_after:row.quantity,kind:input.kind,document_id:`TEST-${posts+1}`,note:input.note,created_at:new Date().toISOString()});}
  posts++;stamp();const result={id:`TEST-${posts}`};seen.set(input.requestKey,result);return result;
 };
 inventoryGateway.countContext=async productId=>{
  const row=rows.find(row=>row.product_id===productId);
- return{productId,quantity:row.quantity,minimumQuantity:row.minimum_quantity,syncActive:row.sync_active||false,token:String(revisions.get(productId)||0)};
+ return{productId,quantity:row.quantity,minimumQuantity:row.minimum_quantity,syncEnabled:active,syncActive:row.sync_active||false,token:String(revisions.get(productId)||0)};
 };
 inventoryGateway.countProduct=async input=>{
  if(seen.has(input.requestKey))return seen.get(input.requestKey);
  const item=input.items[0];
  if(input.countToken!==String(revisions.get(item.productId)||0))throw new Error('SKU đã có biến động từ lúc mở kiểm kê. Đóng phiếu, mở lại và kiểm tra số đếm.');
- const result=await inventoryGateway.post(input);rows.find(row=>row.product_id===item.productId).sync_active=true;
+ const result=await inventoryGateway.post(input);if(!input.activateProduct)return result;rows.find(row=>row.product_id===item.productId).sync_active=true;
  active=true;activatedAt ||=new Date().toISOString();return result;
 };
 inventoryGateway.setSync=async enabled=>{if(enabled&&!activatedAt&&!movements.some(row=>row.kind==='count'))throw new Error('Cần ghi nhận ít nhất một phiếu kiểm kê tồn đầu kỳ.');active=enabled;if(enabled&&!activatedAt)activatedAt=new Date().toISOString();return{enabled,activatedAt,pendingOrders:0,processed:0,updatedAt:new Date().toISOString()};};
