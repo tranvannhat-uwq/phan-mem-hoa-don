@@ -1,5 +1,5 @@
 import { state } from '../state.js';
-import { isCloudActive, supabaseClient } from './supabase.js?v=20261230-tn-delete-v1';
+import { isCloudActive, supabaseClient } from './supabase.js?v=20261230-tn-add-v1';
 
 let generation = 0;
 let session = '';

@@ -1,8 +1,8 @@
 import { state } from '../state.js';
-import { confirmWarehouseDelete, closeDeleteDialog } from './tn-delete.js?v=20261230-tn-delete-v1';
+import { confirmWarehouseDelete, closeDeleteDialog } from './tn-delete.js?v=20261230-tn-add-v1';
 import { showToast, safeCreateIcons, formatDateTime } from '../utils.js';
-import { bomGateway } from '../services/bom.js?v=20261230-tn-delete-v1';
-import { setupInputPicker } from './input-picker.js?v=20261230-tn-delete-v1';
+import { bomGateway } from '../services/bom.js?v=20261230-tn-add-v1';
+import { setupInputPicker } from './input-picker.js?v=20261230-tn-add-v1';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const number=value=>Number(value||0).toLocaleString('vi-VN',{maximumFractionDigits:4});
@@ -22,6 +22,8 @@ let loading=false, busy=false, requestId=0, actor='', errorText='';
 const session=()=>state.currentUser?`${state.currentUser.authUserId||state.currentUser.id}:${state.currentUser.role}`:'';
 const admin=()=>state.currentUser?.role==='admin';
 const canEditItem=()=>['admin','accounting'].includes(state.currentUser?.role);
+const newItemKind=()=>admin() && itemKind ? itemKind : 'raw';
+const createLabel=kind=>({raw:'Thêm nguyên liệu',packaging:'Thêm bao bì',semi:'Thêm bán thành phẩm'})[kind];
 
 let itemKind='',recipeStatus='';
 export function resetBomPanel(){
@@ -89,7 +91,7 @@ function emptyResults(){
     return `Không tìm thấy ${label}${query?` phù hợp với “${esc(query)}”`:' theo bộ lọc này'}.
       <button type="button" class="btn btn-secondary btn-sm" data-bom="clear-query">Xem tất cả ${label}</button>`;
   }
-  if(mode==='items')return 'Chưa có vật tư trong danh mục.';
+  if(mode==='items')return 'Chưa có vật tư trong danh mục. Chọn “Thêm nguyên liệu” để tạo mã đầu tiên.';
   if(mode==='runs')return 'Chưa ghi nhận lệnh sản xuất nào. Chọn công thức đang áp dụng để lập lệnh đầu tiên.';
   return admin()?'Chưa có công thức. Chọn “Tạo công thức” để khai báo thành phần và định mức cho một mẻ.':
     'Chưa có công thức. Admin cần tạo và áp dụng công thức trước khi kế toán lập lệnh.';
@@ -142,7 +144,7 @@ function draw(){
     button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
   });
   host.querySelector('#bom-create-actions').innerHTML=materials
-    ? admin()?'<button type="button" class="btn btn-primary" data-bom="new-item"><i data-lucide="plus"></i>Thêm vật tư</button>':''
+    ? canEditItem()?`<button type="button" class="btn btn-primary" data-bom="new-item"><i data-lucide="plus"></i>${createLabel(newItemKind())}</button>`:''
     : recipes?(admin()?'<button type="button" class="btn btn-primary" data-bom="new-recipe"><i data-lucide="plus"></i>Tạo công thức</button>':'')
       : '<button type="button" class="btn btn-primary" data-bom="choose-recipe"><i data-lucide="plus"></i>Lập lệnh sản xuất</button>';
   host.querySelector('#bom-hint').textContent=materials?'Nhập hoặc xuất bằng Phiếu vật tư. Chọn Kiểm kê để ghi số thực đếm.':
@@ -188,7 +190,7 @@ async function onClick(event){
   if(action==='previous'){page--;data=null;void load();return;}
   if(action==='next'&&data?.hasMore){cursors[++page]=data.nextCursor;data=null;void load();return;}
   const row=data?.rows?.find(item=>item.id===button.dataset.id);
-  if(action==='new-item')return itemEditor();
+  if(action==='new-item'&&mode==='items')return itemEditor();
   if(action==='edit-unit'&&row)return unitEditor(row);
   if(action==='edit-item'&&row)return itemEditor(row);
   if(action==='delete-item'&&row&&mode==='items')return confirmWarehouseDelete(row,()=>{
@@ -255,35 +257,72 @@ function openModal(title,body,onSubmit,options={}){
   return currentModal;
 }
 function itemEditor(row,options={}){
-  if(row ? !canEditItem() : !admin())return;
-  const selectedKind=row?.kind||itemKind||'raw';
-  const kindOptions=options.kindOnly?`<option value="${esc(options.kindOnly)}">${esc(names[options.kindOnly])}</option>`:['raw','packaging','semi'].map(kind=>`<option value="${kind}" ${selectedKind===kind?'selected':''}>${names[kind]}</option>`).join('');
-  const form=openModal(options.kindOnly==='semi'?'Thêm bán thành phẩm':row?'Sửa vật tư':'Thêm vật tư',`
+  if(!canEditItem() || (options.kindOnly && !admin()))return;
+  const selectedKind=row?.kind||options.kindOnly||newItemKind();
+  const chooseKind=!options.kindOnly && (row || admin());
+  const kindOptions=['raw','packaging','semi'].map(kind=>`<option value="${kind}" ${selectedKind===kind?'selected':''}>${names[kind]}</option>`).join('');
+  const defaultUnit=selectedKind==='packaging'?'cái':'kg';
+  const form=openModal(row?'Sửa vật tư':createLabel(selectedKind),`
     ${options.kindOnly?'<p class="bom-quick-item-intro">Tạo mục đầu ra trong danh sách vật tư, rồi quay lại công thức đang nhập.</p>':''}
     <label>Mã vật tư<input class="form-control" name="code" maxlength="60" required value="${esc(row?.code)}"></label>
     <label>Tên vật tư<input class="form-control" name="name" maxlength="120" required value="${esc(row?.name)}"></label>
-    <label>Loại<select class="form-control" name="kind" ${options.kindOnly?'disabled':''}>${kindOptions}</select>${options.kindOnly?`<input type="hidden" name="kind" value="${esc(options.kindOnly)}">`:''}</label>
-    <div class="bom-grid"><label>Đơn vị gốc<input class="form-control" name="baseUnit" data-unit-picker maxlength="24" placeholder="gam, kg, lít, cái…" required value="${esc(row?.base_unit)}"></label>
-    <label>Đơn vị mua<input class="form-control" name="purchaseUnit" maxlength="24" placeholder="bao, thùng…" required value="${esc(row?.purchase_unit)}"></label>
+    ${chooseKind?`<label>Loại<select class="form-control" name="kind">${kindOptions}</select></label>`:`<input type="hidden" name="kind" value="${selectedKind}">`}
+    <div class="bom-grid"><label>Đơn vị gốc<input class="form-control" name="baseUnit" data-unit-picker maxlength="24" placeholder="gam, kg, lít, cái…" required value="${esc(row?.base_unit??defaultUnit)}"></label>
+    <label>Đơn vị mua<input class="form-control" name="purchaseUnit" data-unit-picker maxlength="24" placeholder="bao, thùng…" required value="${esc(row?.purchase_unit??defaultUnit)}"></label>
     <label>1 đơn vị mua = số đơn vị gốc<input class="form-control" name="purchaseToBase" type="number" min="0.0001" step="0.0001" required value="${esc(row?.purchase_to_base??1)}"></label></div>
     ${row&&admin()?`<label><input type="checkbox" name="isActive" ${row.is_active?'checked':''}> Đang sử dụng</label>`:''}
-    <small>Đổi đơn vị chỉ áp dụng khi vật tư chưa có phiếu và chưa được dùng trong BOM. Hệ số mua tự quy đổi giữa mg/g/kg hoặc ml/l; đơn vị khác cần nhập hệ số phù hợp.</small>`,async element=>{
+    <small>${row?'Đổi đơn vị chỉ áp dụng khi vật tư chưa có phiếu và chưa được dùng trong BOM. Hệ số mua tự quy đổi giữa mg/g/kg hoặc ml/l; đơn vị khác cần nhập hệ số phù hợp.':'Ví dụ, nếu 1 bao nặng 25 kg, chọn đơn vị gốc kg, đơn vị mua bao và nhập hệ số 25.'}</small>
+    ${!row&&!options.kindOnly?'<p class="bom-quick-item-intro">Mã mới có tồn ban đầu bằng 0. Sau khi lưu, chọn Phiếu vật tư để nhập hàng hoặc Kiểm kê để ghi số thực đếm.</p>':''}`,async element=>{
       const fields=new FormData(element);
       const code=String(fields.get('code')).trim(),name=String(fields.get('name')).trim();
+      if(!code||!name)throw new Error('Hãy nhập mã và tên vật tư.');
+      const kind=fields.get('kind');
       const result=await bomGateway.saveItem({id:row?.id,code,name,
-        kind:fields.get('kind'),baseUnit:String(fields.get('baseUnit')).trim(),purchaseUnit:String(fields.get('purchaseUnit')).trim(),
+        kind,baseUnit:String(fields.get('baseUnit')).trim(),purchaseUnit:String(fields.get('purchaseUnit')).trim(),
         purchaseToBase:Number(fields.get('purchaseToBase')),isActive:admin()?(row?fields.has('isActive'):true):undefined});
       if(options.kindOnly==='semi'&&!result?.id)throw new Error('Đã lưu nhưng không nhận được mã vật tư để chọn vào BOM.');
-      showToast(options.kindOnly==='semi'?'Đã tạo bán thành phẩm.':'Đã lưu vật tư.','success');
-      return {id:result.id,code,name};
-    },{onSuccess:options.onSuccess});
+      if(!row&&!result?.id)throw new Error('Chưa xác nhận được mã mới. Hãy tải lại danh mục để kiểm tra.');
+      showToast(row?'Đã lưu vật tư.':`Đã thêm ${names[kind].toLowerCase()}.`,'success');
+      return {id:result.id,code,name,kind};
+    },{onSuccess:options.onSuccess||(!row?item=>{
+      itemKind=item.kind;
+      query=item.code;
+      host.querySelector('[name="query"]').value=query;
+    }:undefined)});
   const unitField=form.querySelector('[name="baseUnit"]'),factorField=form.querySelector('[name="purchaseToBase"]');
+  if(!row){
+    const purchase=form.querySelector('[name="purchaseUnit"]');
+    let matchingUnits=true;
+    const updateFactor=()=>{
+      const from=purchase.value.trim(),to=unitField.value.trim();
+      const factor=from&&to?convertedPurchaseFactor(from,to,1):null;
+      factorField.value=factor??'';
+    };
+    purchase.addEventListener('input',()=>{
+      matchingUnits=purchase.value.trim()===unitField.value.trim();
+      updateFactor();
+    });
+    unitField.addEventListener('input',()=>{
+      if(matchingUnits)purchase.value=unitField.value;
+      updateFactor();
+    });
+    if(chooseKind)form.querySelector('[name="kind"]').addEventListener('change',event=>{
+      const kind=event.target.value;
+      form.querySelector('h3').textContent=createLabel(kind);
+      form.querySelector('[role="dialog"]').setAttribute('aria-label',createLabel(kind));
+      if(matchingUnits && ['kg','cái'].includes(unitField.value) && Number(factorField.value)===1){
+        unitField.value=purchase.value=kind==='packaging'?'cái':'kg';
+      }
+    });
+    form.querySelector('[name="code"]').focus();
+    return form;
+  }
   const originalUnit=String(row?.base_unit??''),originalFactor=Number(row?.purchase_to_base??0);
   let priorUnit=unitField.value.trim();
   unitField.addEventListener('input',()=>{
     const nextUnit=unitField.value.trim();
     if(nextUnit===priorUnit)return;
-    const converted=row?convertedPurchaseFactor(originalUnit,nextUnit,originalFactor):null;
+    const converted=convertedPurchaseFactor(originalUnit,nextUnit,originalFactor);
     factorField.value=converted===null?'':converted;
     priorUnit=nextUnit;
   });

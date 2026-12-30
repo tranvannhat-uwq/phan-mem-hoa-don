@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { showToast } from '../utils.js';
-import { dbDeleteThaiNguyenItem } from '../services/supabase.js?v=20261230-tn-delete-v1';
+import { dbDeleteThaiNguyenItem } from '../services/supabase.js?v=20261230-tn-add-v1';
 
 const labels = { sku:'sản phẩm', raw:'nguyên liệu', packaging:'bao bì', semi:'bán thành phẩm' };
 const manager = () => ['admin','accounting'].includes(state.currentUser?.role);

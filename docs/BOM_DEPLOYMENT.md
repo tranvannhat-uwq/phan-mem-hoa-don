@@ -31,7 +31,11 @@ bảng đơn hoặc sản phẩm.
   SKU dùng `inventory_movements` hiện có với `kind='production'`; bán hàng tiếp
   tục trừ SKU như trước. Không tự trừ nguyên liệu khi bán hàng.
 - Từ migration `0163_bom_accounting_edit.sql`, kế toán được sửa vật tư có sẵn.
-  Chỉ admin được thêm, ngừng hoặc kích hoạt vật tư, cấu hình và áp dụng công thức BOM.
+  Từ `0167_thai_nguyen_create_material.sql`, admin và kế toán đều có thể chọn
+  **Thêm nguyên liệu** tại Kho Thái Nguyên → Kho nguyên liệu. Mã mới có tồn bằng 0.
+  Ví dụ, chọn đơn vị gốc kg, đơn vị mua bao và hệ số 25 nếu 1 bao nặng 25 kg.
+  Sau khi lưu, danh sách lọc theo mã mới. Chọn **Xóa bộ lọc** để xem toàn bộ danh mục.
+  Chỉ admin được thêm bao bì và bán thành phẩm, ngừng hoặc kích hoạt vật tư, cấu hình và áp dụng công thức BOM.
   Nút **Kiểm kê** ghi phiếu theo tổng thực đếm bằng đơn vị gốc. Nếu số tồn thay đổi
   trong lúc nhập, cần tải lại trước khi ghi phiếu. Admin/Kế toán ghi phiếu vật tư và lệnh sản
   xuất. Sale/anon không đọc hoặc ghi qua các bảng/RPC BOM. Tất cả bảng bật RLS

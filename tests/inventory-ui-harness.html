@@ -7,10 +7,10 @@
 <section id="inventory-panel" class="panel active"></section><section id="materials-panel" class="panel"></section><section id="production-panel" class="panel"></section><output id="inventory-harness-calls" style="display:block;margin-top:20px"></output></main><div id="toast-container"></div>
 <script type="module">
 import { state } from '../js/state.js';
-import { inventoryGateway } from '../js/services/inventory.js?v=20261230-tn-delete-v1';
-import { bomGateway } from '../js/services/bom.js?v=20261230-tn-delete-v1';
-import { renderInventoryPanel, resetInventoryPanel } from '../js/components/inventory.js?v=20261230-tn-delete-v1';
-import { renderBomPanel, resetBomPanel } from '../js/components/bom.js?v=20261230-tn-delete-v1';
+import { inventoryGateway } from '../js/services/inventory.js?v=20261230-tn-add-v1';
+import { bomGateway } from '../js/services/bom.js?v=20261230-tn-add-v1';
+import { renderInventoryPanel, resetInventoryPanel } from '../js/components/inventory.js?v=20261230-tn-add-v1';
+import { renderBomPanel, resetBomPanel } from '../js/components/bom.js?v=20261230-tn-add-v1';
 state.currentUser = {id:'test-admin', authUserId:'test-admin',role:new URLSearchParams(location.search).get('accounting')?'accounting':'admin'};
 state.currentTab = 'inventory-panel';
 const rows = Array.from({length:65},(_,i)=>({product_id:`sku-${String(i).padStart(3,'0')}`,sku:`SON-${String(i+1).padStart(3,'0')}-LON`,name:`Sơn kiểm thử ${i+1}`,brand:'Hãng kiểm thử',unit:'Lon',quantity:i===0?10:20,minimum_quantity:5,is_active:true}));
@@ -61,8 +61,14 @@ bomGateway.run=async input=>{
   runs.unshift({...bomRecipes[0],id:input.requestKey,output_quantity:input.quantity,created_at:new Date().toISOString()});
 };
 bomGateway.saveItem=async input=>{
-  const item=bomItems.find(row=>row.id===input.id);
-  if(!item)throw new Error('Chỉ thử sửa vật tư có sẵn.');
+  let item=bomItems.find(row=>row.id===input.id);
+  if(!input.id){
+    if(state.currentUser.role==='accounting'&&input.kind!=='raw')throw new Error('Kế toán chỉ được thêm nguyên liệu.');
+    if(bomItems.some(row=>row.code.toLowerCase()===input.code.toLowerCase()))throw new Error('Mã vật tư đã tồn tại.');
+    item={id:crypto.randomUUID(),quantity:0,is_active:true};
+    bomItems.push(item);
+  }
+  if(!item)throw new Error('Vật tư không tồn tại.');
   if(state.currentUser.role==='accounting'&&input.isActive!==undefined)throw new Error('Kế toán không được đổi trạng thái.');
   Object.assign(item,{name:input.name,code:input.code,kind:input.kind,base_unit:input.baseUnit,
     purchase_unit:input.purchaseUnit,purchase_to_base:input.purchaseToBase,is_active:input.isActive??item.is_active});

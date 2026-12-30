@@ -34,7 +34,7 @@ before(async()=>{
     ('accounting','${accounting}','accounting','Accounting','accounting'),
     ('sale','${sale}','sale','Sale','sale');
     INSERT INTO public.products(id,code,brand,name,package_type) VALUES('sku-a','A-LON','TEST','Sơn A','Lon');`);
-  for(const name of ['0088_integrated_inventory_free_budget.sql','0089_inventory_sync_toggle.sql','0091_inventory_page_limit.sql','0092_bom_two_stage.sql','0093_bom_item_unit_edit.sql','0094_repair_bom_item_unit_edit.sql','0101_product_packaging_items.sql','0163_bom_accounting_edit.sql','0164_production_search.sql'])
+  for(const name of ['0088_integrated_inventory_free_budget.sql','0089_inventory_sync_toggle.sql','0091_inventory_page_limit.sql','0092_bom_two_stage.sql','0093_bom_item_unit_edit.sql','0094_repair_bom_item_unit_edit.sql','0101_product_packaging_items.sql','0163_bom_accounting_edit.sql','0164_production_search.sql','0167_thai_nguyen_create_material.sql'])
     try{await db.exec(await read(name));}catch(error){throw new Error(`${name}: ${error.message}\n${error.where||''}`);}
 });
 after(async()=>{if(db)await db.close();});
@@ -49,7 +49,7 @@ test('BOM tables and RPCs enforce roles',async()=>{
   await assert.rejects(value('SELECT public.rpc_bom_add_product_packaging() AS value'),/Chỉ Admin/);
   await role(accounting);
   await assert.rejects(value('SELECT public.rpc_bom_add_product_packaging() AS value'),/Chỉ Admin/);
-  await assert.rejects(rpc('rpc_bom_save_item',{code:'X',name:'X',kind:'raw',baseUnit:'kg',purchaseUnit:'kg',purchaseToBase:1}),/Chỉ Admin/);
+  await assert.rejects(rpc('rpc_bom_save_item',{code:'X',name:'X',kind:'packaging',baseUnit:'kg',purchaseUnit:'kg',purchaseToBase:1}),/Kế toán chỉ được thêm/);
   await assert.rejects(db.query('SELECT * FROM public.bom_items'),/permission denied/);
 });
 
@@ -218,7 +218,7 @@ test('accounting edits existing materials and reconciles stock through guarded c
   await role(sale);
   await assert.rejects(rpc('rpc_bom_save_item',edit),/Chỉ Admin/);
   await role(accounting);
-  await assert.rejects(rpc('rpc_bom_save_item',{...edit,id:''}),/Chỉ Admin/);
+  await assert.rejects(rpc('rpc_bom_save_item',{...edit,id:'',kind:'semi'}),/Kế toán chỉ được thêm/);
   await assert.rejects(rpc('rpc_bom_save_item',{...edit,isActive:false}),/Chỉ Admin/);
   await assert.rejects(rpc('rpc_bom_save_draft',{}),/Chỉ Admin/);
   assert.equal((await rpc('rpc_bom_save_item',edit)).id,id);
@@ -240,4 +240,27 @@ test('accounting edits existing materials and reconciles stock through guarded c
   await rpc('rpc_bom_save_item',edit);
   assert.equal((await readItem()).is_active,false);
   await assert.rejects(rpc('rpc_bom_save_item',{...edit,isActive:true}),/Chỉ Admin/);
+});
+
+test('accounting creates a unique raw material at zero, then receives in purchase units',async()=>{
+  const input={code:'NL-TEST',name:'Nguyên liệu A',kind:'raw',baseUnit:'kg',purchaseUnit:'bao',purchaseToBase:25,quantity:99};
+  const save=changes=>rpc('rpc_bom_save_item',{...input,...changes});
+  await role('', 'anon');
+  await assert.rejects(save(),/permission denied/);
+  await role(sale);
+  await assert.rejects(save(),/Chỉ Admin/);
+  await role(accounting);
+  await assert.rejects(save({isActive:false}),/Kế toán chỉ được thêm/);
+  for(const purchaseToBase of [0,-1,0.00001,'bao',null]){
+    await assert.rejects(save({purchaseToBase}),/không hợp lệ/);
+  }
+  const {id}=await save();
+  await assert.rejects(save({code:' nl-test '}),/Mã vật tư đã tồn tại/);
+  const {rows}=await rpc('rpc_bom_window',{mode:'items',kind:'raw',query:input.code});
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].id,id);
+  assert.equal(Number(rows[0].quantity),0);
+  assert.equal(rows[0].is_active,true);
+  await rpc('rpc_bom_post_item',{itemId:id,kind:'receipt',quantity:2,unit:'purchase',requestKey:randomUUID()});
+  assert.equal(await balance('bom_item_balances','item_id',id),50);
 });

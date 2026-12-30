@@ -12239,7 +12239,7 @@ body.mobile-nav-open {
   .inventory-sync-control label { align-items: flex-start; }
   .bom-navigation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .bom-navigation .inventory-view-tab { min-height: 44px; padding-inline: .3rem; font-size: .78rem; line-height: 1.2; white-space: normal; }
-  .bom-create { width: 100%; justify-content: stretch; min-width: 0; }
+  .bom-panel .inventory-header > .bom-create { width: 100%; grid-template-columns: 1fr; min-width: 0; }
   .bom-panel .table-responsive { padding: 0 .65rem; }
   .bom-panel .tn-caption { padding-inline: .8rem; }
   .bom-panel .inventory-pagination { margin-top: .75rem; }
