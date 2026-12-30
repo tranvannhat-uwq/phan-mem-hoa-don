@@ -76,7 +76,10 @@ DECLARE
   src text;
   active_signature text;
 BEGIN
-  FOR change IN SELECT * FROM (VALUES
+  -- SQL Editor may paste CRLF from Windows. Match both sides with LF,
+  -- keeping the exact text check for any actual function changes.
+  FOR change IN SELECT signature, replace(anchor,chr(13),'') AS anchor,
+      replace(replacement,chr(13),'') AS replacement FROM (VALUES
     ('public.p40_resolve_sku_price_for_customer(text,text,text)',
       $old$  LOOP
     EXIT WHEN current_list_id$old$,
@@ -316,4 +319,5 @@ END $patch$;
 UPDATE public.retention_control SET expected_trigger_hash=public.p107_trigger_fingerprint() WHERE id;
 INSERT INTO public.schema_migrations(version,description)
 VALUES ('0170','Shared tint SKUs, common pricing and explicit warehouse with per-code southern opening in litres');
+NOTIFY pgrst, 'reload schema';
 COMMIT;

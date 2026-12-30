@@ -32,7 +32,9 @@ test('shared tint cutover, explicit routing, prices, edits, returns and reversal
     INSERT INTO public.price_list_items(id,price_list_id,product_id,variant_id,price)
       SELECT 'common-'||id,'common',id,id,10000 FROM public.products WHERE code LIKE '1300-%';
     UPDATE customers SET assigned_brand='RETENTION' WHERE id='retention-customer';`);
-  await db.exec(await readFile(new URL('../migrations/0170_shared_tint_catalog.sql',import.meta.url),'utf8'));
+  // The Windows SQL editor can submit CRLF even for an LF checkout.
+  const migration=await readFile(new URL('../migrations/0170_shared_tint_catalog.sql',import.meta.url),'utf8');
+  await db.exec(migration.replace(/\r?\n/g,'\r\n'));
   const run=(s,args=[])=>scalar(db,'select '+s+' as value',args);
   const rpc=(name,data)=>run('public.'+name+'($1::jsonb)',[JSON.stringify(data)]);
   const invoice=(...items)=>({customerId:'retention-customer',pricelistId:'retention-prices',idempotencyKey:randomUUID(),items});
