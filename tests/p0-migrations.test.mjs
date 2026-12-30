@@ -173,7 +173,8 @@ const migrationNames = [
   '0164_production_search.sql',
   '0165_inventory_document_labels.sql',
   '0166_thai_nguyen_delete_unused_item.sql',
-  '0167_thai_nguyen_create_material.sql'
+  '0167_thai_nguyen_create_material.sql',
+  '0168_thai_nguyen_remove_stocked_material.sql'
 ];
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const standaloneWarehouseMigrations = new Set(['0085', '0086', '0087']);

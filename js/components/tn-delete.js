@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { showToast } from '../utils.js';
-import { dbDeleteThaiNguyenItem } from '../services/supabase.js?v=20261230-tn-add-v1';
+import { dbDeleteThaiNguyenItem } from '../services/supabase.js?v=20261230-tn-remove-v1';
 
 const labels = { sku:'sản phẩm', raw:'nguyên liệu', packaging:'bao bì', semi:'bán thành phẩm' };
 const manager = () => ['admin','accounting'].includes(state.currentUser?.role);
@@ -17,7 +17,12 @@ export function confirmWarehouseDelete(row, refresh) {
   const code = product ? row.sku : row.code;
   const inInvoice = () => product && state.invoiceItems.some(item =>
     [item.product?.id,item.variantId,item.productId].includes(id));
-  const message = Number(row.quantity) !== 0 ? 'Chỉ có thể xóa khi tồn kho bằng 0.'
+  const quantity = Number(row.quantity);
+  const unit = row.base_unit;
+  const stockedMaterial = !product && quantity !== 0;
+  const message = product && quantity !== 0 ? 'Chỉ có thể xóa mã sản phẩm chưa sử dụng khi tồn kho bằng 0.'
+    : !product && (!Number.isFinite(quantity) || row.quantity == null || quantity < 0 || (stockedMaterial && !unit))
+      ? 'Chưa xác định được tồn kho. Hãy tải lại danh sách.'
     : inInvoice() ? 'Mã đang có trong đơn bạn đang soạn. Hãy bỏ dòng sản phẩm khỏi đơn trước khi xóa.' : '';
   const dialog = document.createElement('dialog');
   dialog.id = 'tn-delete-dialog';
@@ -35,7 +40,9 @@ export function confirmWarehouseDelete(row, refresh) {
   dialog.querySelector('#tn-delete-info').textContent = [code,row.name,row.brand,stock].filter(Boolean).join(' · ');
   dialog.querySelector('#tn-delete-effect').textContent = message || (product
     ? 'Mã này sẽ bị xóa khỏi kho, danh mục bán hàng và các bảng giá. Chỉ xóa được mã chưa sử dụng. Không thể hoàn tác.'
-    : 'Mã này sẽ bị xóa khỏi Kho nguyên liệu. Các phiếu mua hàng đã lưu vẫn được giữ nguyên. Không thể hoàn tác.');
+    : (stockedMaterial ? 'Hệ thống sẽ lập phiếu kiểm kê đưa toàn bộ số tồn trên về 0, sau đó xóa mã khỏi Kho nguyên liệu. '
+      : 'Mã này sẽ bị xóa khỏi Kho nguyên liệu. ') + 'Lịch sử và các phiếu đã lưu vẫn được giữ lại. Không thể hoàn tác.');
+  if (stockedMaterial) confirm.textContent = 'Đưa tồn về 0 và xóa';
   if (message) {
     cancel.textContent = 'Đóng';
     confirm.remove();
@@ -50,7 +57,8 @@ export function confirmWarehouseDelete(row, refresh) {
     confirm.textContent = 'Đang kiểm tra…';
     try {
       if (inInvoice()) throw new Error('Mã đang có trong đơn bạn đang soạn.');
-      await dbDeleteThaiNguyenItem({id,kind,code,name:row.name,brand:row.brand || ''});
+      await dbDeleteThaiNguyenItem({id,kind,code,name:row.name,brand:row.brand || '',
+        ...(!product ? {expectedQuantity:quantity,baseUnit:unit} : {})});
     } catch (err) {
       error.textContent = err.message;
       error.hidden = false;

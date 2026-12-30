@@ -17,6 +17,7 @@ function fixture(role='accounting',failure=false){
   const document={getElementById:()=>active,createElement:()=>dialog,body:{append(el){active=el;}}};
   const context=vm.createContext({state,document,showToast:()=>calls.push('toast'),dbDeleteThaiNguyenItem:async item=>{
     calls.push(item.id);
+    dialog.input=item;
     if(failure)throw new Error('Mã có trong đơn nháp');
   }});
   vm.runInContext(source.replace(/^import .*$/gm,'').replaceAll('export function','function'),context);
@@ -37,7 +38,23 @@ test('confirmation is required and repeated clicks commit once',async()=>{
     assert.deepEqual(f.calls,[row.id||row.product_id,'refresh','toast']);
   }
 });
-test('sale, MN, nonzero quantity, open invoice and a changed session cannot submit',async()=>{
+test('stocked materials display the impact and submit the exact balance shown only after confirmation',async()=>{
+  for(const role of ['accounting','admin']){
+    const f=fixture(role);
+    const row={id:'raw-id',kind:'raw',code:'Test',name:'Test1',quantity:1000,base_unit:'kg'};
+    f.open(row);
+    assert.match(f.fields['#tn-delete-info'].textContent,/1\.000 kg/);
+    assert.match(f.fields['#tn-delete-effect'].textContent,/phiếu kiểm kê/);
+    assert.equal(f.submit.textContent,'Đưa tồn về 0 và xóa');
+    assert.deepEqual(f.calls,[]);
+    row.quantity=500;
+    await f.submit.onclick();
+    assert.equal(f.dialog.input.expectedQuantity,1000);
+    assert.equal(f.dialog.input.baseUnit,'kg');
+    assert.deepEqual(f.calls,['raw-id','refresh','toast']);
+  }
+});
+test('sale, MN, stocked SKU, open invoice and a changed session cannot submit',async()=>{
   const sale=fixture('sale');
   sale.open(sku);
   assert.ok(!sale.dialog.open);

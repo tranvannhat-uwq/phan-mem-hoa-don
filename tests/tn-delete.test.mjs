@@ -35,7 +35,7 @@ test('Thai Nguyen deletes one unused item only, rechecking usage and role on the
     const list=await rpc('rpc_bom_window',{mode:'items'});
     assert.deepEqual(list.rows.map(r=>r.code),['R1','R2','R3']);
   });
-  await t.test('materials still protected after issue back to zero, zero count and draft BOM',async()=>{
+  await t.test('old clients cannot remove used materials and BOM links block even confirmed removal',async()=>{
     const post=(item,kind,quantity)=>rpc('rpc_bom_post_item',{itemId:item.id,requestKey:randomUUID(),kind,quantity,unit:'base',expectedQuantity:0});
     await post(used,'receipt',2);
     await assert.rejects(remove(used),/còn tồn/);
@@ -46,6 +46,57 @@ test('Thai Nguyen deletes one unused item only, rechecking usage and role on the
     const output=await add('semi','S2');
     await rpc('rpc_bom_save_draft',{outputKind:'semi',outputId:output.id,outputQuantity:10,lines:[{itemId:raw.id,quantity:2}]});
     for(const item of [raw,output])await assert.rejects(remove(item),/công thức/);
+    await post(raw,'receipt',25);
+    await assert.rejects(remove({...raw,expectedQuantity:25,baseUnit:'kg'}),/công thức/);
+    assert.equal((await rpc('rpc_bom_window',{mode:'items',query:'R1'})).rows[0].quantity,25);
+    assert.equal((await remove({...zero,expectedQuantity:0,baseUnit:'kg'})).deleted,true);
+  });
+  await t.test('removal checks the confirmed balance, closes it once and preserves the original documents',async()=>{
+    const item=await add('raw','Test');
+    const post=(kind,quantity)=>rpc('rpc_bom_post_item',{itemId:item.id,requestKey:randomUUID(),kind,quantity,unit:'base'});
+    await post('receipt',1000);
+    const confirmed={...item,expectedQuantity:1000,baseUnit:'kg'};
+    await asActor(db,saleId);
+    await assert.rejects(remove(confirmed),/Chỉ Admin/);
+    await asActor(db,accountingId);
+    await assert.rejects(remove({...confirmed,baseUnit:'g'}),/đã thay đổi/);
+    await assert.rejects(remove({...confirmed,expectedQuantity:0}),/đã thay đổi/);
+    await post('receipt',0.125);
+    await assert.rejects(remove(confirmed),/đã thay đổi/);
+    const latest={...confirmed,expectedQuantity:1000.125};
+    assert.equal((await remove(latest)).deleted,true);
+    await assert.rejects(remove(latest),/đã bị xóa/);
+    await assert.rejects(post('receipt',1),/không tồn tại/);
+    assert.equal((await rpc('rpc_bom_window',{mode:'items',query:item.code})).rows.length,0);
+    await asActor(db,adminId);
+    await assert.rejects(rpc('rpc_bom_save_item',{...item,baseUnit:'kg',purchaseUnit:'bao',purchaseToBase:25,isActive:true}),/không tồn tại/);
+    await root();
+    const history=await db.query(`SELECT d.kind,m.delta::float8,d.actor_id,m.balance_after::float8
+      FROM bom_item_documents d JOIN bom_item_movements m ON m.document_id=d.id
+      WHERE d.item_id=$1 ORDER BY m.id`,[item.id]);
+    assert.deepEqual(history.rows.map(r=>[r.kind,r.delta,r.balance_after]),[
+      ['receipt',1000,1000],['receipt',0.125,1000.125],['count',-1000.125,0]
+    ]);
+    assert.equal(history.rows[2].actor_id,accountingId);
+    assert.equal(await scalar(db,'SELECT quantity::float8 AS value FROM bom_item_balances WHERE item_id=$1',[item.id]),0);
+    assert.equal(await scalar(db,`SELECT count(*)::int AS value FROM audit_logs l JOIN bom_item_documents d
+      ON d.id::text=l.old_data->>'reference_id' WHERE record_id=$1 AND d.item_id=$1::uuid AND d.kind='count'`,[item.id]),1);
+    await asActor(db,adminId);
+    const fresh=await add('raw','Test');
+    assert.notEqual(fresh.id,item.id);
+    assert.deepEqual((await rpc('rpc_bom_window',{mode:'items',query:item.code})).rows.map(r=>[r.id,r.quantity]),[[fresh.id,0]]);
+    await assert.rejects(remove(latest),/đã bị xóa/);
+  });
+  await t.test('admin can retire stocked packaging and inactive semi without altering other balances',async()=>{
+    await asActor(db,adminId);
+    for(const kind of ['packaging','semi']){
+      const item=await add(kind,'TEST-'+kind);
+      await rpc('rpc_bom_post_item',{itemId:item.id,kind:'count',quantity:1000,unit:'base',expectedQuantity:0,requestKey:randomUUID()});
+      if(kind==='semi')await rpc('rpc_bom_save_item',{...item,baseUnit:'kg',purchaseUnit:'bao',purchaseToBase:25,isActive:false});
+      assert.equal((await remove({...item,expectedQuantity:1000,baseUnit:'kg'})).deleted,true);
+      assert.equal((await rpc('rpc_bom_window',{mode:'items',query:item.code})).rows.length,0);
+    }
+    assert.equal((await rpc('rpc_bom_window',{mode:'items',query:'R1'})).rows[0].quantity,25);
   });
   await t.test('SKU guards cover sales, drafts, count-only documents, receipts, returns to zero and production',async()=>{
     await root();

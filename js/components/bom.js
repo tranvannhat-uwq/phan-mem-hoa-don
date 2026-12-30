@@ -1,8 +1,8 @@
 import { state } from '../state.js';
-import { confirmWarehouseDelete, closeDeleteDialog } from './tn-delete.js?v=20261230-tn-add-v1';
+import { confirmWarehouseDelete, closeDeleteDialog } from './tn-delete.js?v=20261230-tn-remove-v1';
 import { showToast, safeCreateIcons, formatDateTime } from '../utils.js';
-import { bomGateway } from '../services/bom.js?v=20261230-tn-add-v1';
-import { setupInputPicker } from './input-picker.js?v=20261230-tn-add-v1';
+import { bomGateway } from '../services/bom.js?v=20261230-tn-remove-v1';
+import { setupInputPicker } from './input-picker.js?v=20261230-tn-remove-v1';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const number=value=>Number(value||0).toLocaleString('vi-VN',{maximumFractionDigits:4});

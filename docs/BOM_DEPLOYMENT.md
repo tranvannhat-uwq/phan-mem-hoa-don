@@ -35,6 +35,11 @@ bảng đơn hoặc sản phẩm.
   **Thêm nguyên liệu** tại Kho Thái Nguyên → Kho nguyên liệu. Mã mới có tồn bằng 0.
   Ví dụ, chọn đơn vị gốc kg, đơn vị mua bao và hệ số 25 nếu 1 bao nặng 25 kg.
   Sau khi lưu, danh sách lọc theo mã mới. Chọn **Xóa bộ lọc** để xem toàn bộ danh mục.
+  Từ `0168`, admin và kế toán có thể xóa vật tư còn tồn. Chọn **Đưa tồn về 0 và xóa**
+  để tự lập phiếu kiểm kê giảm toàn bộ số tồn và đưa mã ra khỏi danh mục.
+  Phiếu đã lập và lịch sử vẫn gắn với mã nội bộ cũ, kể cả khi tạo lại cùng mã hiển thị.
+  Nếu số tồn thay đổi trước khi xác nhận, hãy tải lại và kiểm tra. Vật tư đã gắn
+  công thức vẫn được bảo vệ. Kho sản phẩm chỉ cho xóa mã chưa sử dụng và không còn tồn.
   Chỉ admin được thêm bao bì và bán thành phẩm, ngừng hoặc kích hoạt vật tư, cấu hình và áp dụng công thức BOM.
   Nút **Kiểm kê** ghi phiếu theo tổng thực đếm bằng đơn vị gốc. Nếu số tồn thay đổi
   trong lúc nhập, cần tải lại trước khi ghi phiếu. Admin/Kế toán ghi phiếu vật tư và lệnh sản
