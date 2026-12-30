@@ -1,25 +1,26 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { createListPagination } from './list-pagination.js?v=20261230-bom-v1';
+import { createListPagination } from './list-pagination.js?v=20261230-stock-v2';
 import { showToast, safeCreateIcons, isSameUser, getCompanyNameById, makeSelectSearchable } from '../utils.js';
-import { dbSaveUser, dbDeleteUser, isCloudActive, supabaseClient, fetchCloudData, clearSupabaseAuthStorage, getMaintenanceStatus, resetSupabaseEgressMetrics, resetAuthenticatedBusinessState } from '../services/supabase.js?v=20261230-bom-v1';
-import { startRealtimeSync, stopRealtimeSync, resetRealtimeEventMetrics } from '../services/realtime.js?v=20261230-bom-v1';
-import { renderAll, switchTab } from '../main.js?v=20261230-bom-v1';
-import { populateManagedByDropdown } from './customers.js?v=20261230-bom-v1';
+import { dbSaveUser, dbDeleteUser, isCloudActive, supabaseClient, fetchCloudData, clearSupabaseAuthStorage, getMaintenanceStatus, resetSupabaseEgressMetrics, resetAuthenticatedBusinessState } from '../services/supabase.js?v=20261230-stock-v2';
+import { startRealtimeSync, stopRealtimeSync, resetRealtimeEventMetrics } from '../services/realtime.js?v=20261230-stock-v2';
+import { renderAll, switchTab } from '../main.js?v=20261230-stock-v2';
+import { populateManagedByDropdown } from './customers.js?v=20261230-stock-v2';
 import {
   LOGIN_ERROR,
   classifySupabaseError,
   loginErrorMessage,
   validateProfileRows
 } from '../domain/auth-profile.js';
-import { isActiveUser } from '../domain/user-status.js?v=20261230-bom-v1';
-import { resetSouthInventory } from './south-inventory.js?v=20261230-bom-v1';
-import { resetInventoryPanel } from './inventory.js?v=20261230-bom-v1';
-import { resetInvoiceBuilder, resetInvoiceLookupSession } from './invoice.js?v=20261230-bom-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261230-stock-v2';
+import { resetSouthInventory } from './south-inventory.js?v=20261230-stock-v2';
+import { resetInventoryPanel } from './inventory.js?v=20261230-stock-v2';
+import { resetBomPanel } from './bom.js?v=20261230-stock-v2';
+import { resetInvoiceBuilder, resetInvoiceLookupSession } from './invoice.js?v=20261230-stock-v2';
 import {canViewDashboard} from '../domain/dashboard-access.js';
 import { canViewSouth } from '../domain/south-access.js';
-import {clearDashboardView} from './dashboard.js?v=20261230-bom-v1';
-import {resetSystemStatus} from './system-status.js?v=20261230-bom-v1';
+import {clearDashboardView} from './dashboard.js?v=20261230-stock-v2';
+import {resetSystemStatus} from './system-status.js?v=20261230-stock-v2';
 
 const usersPager = createListPagination('users-pagination');
 
@@ -612,6 +613,7 @@ export function clearAuthenticatedSessionState() {
   state.currentUser = null;
   resetAuthenticatedBusinessState();
   resetInventoryPanel();
+  resetBomPanel();
   resetInvoiceLookupSession();
   resetInvoiceBuilder();
   state.users = [];
@@ -765,6 +767,7 @@ export async function handleLogin(e) {
     }
     resetAuthenticatedBusinessState();
     resetInventoryPanel();
+    resetBomPanel();
     resetSouthInventory();
     resetInvoiceLookupSession();
     resetInvoiceBuilder();
@@ -887,6 +890,7 @@ export function applyUserPermissions(user, { refreshOnly = false } = {}) {
     }
     if (target === 'system-status-panel') allowed = role === 'admin';
     if (target === 'south-inventory-panel') allowed = canViewSouth(user);
+    if (['inventory-panel','materials-panel','production-panel'].includes(target)) allowed = role === 'admin' || role === 'accounting';
     if (target === 'independent-returns-panel') allowed = role === 'admin' || role === 'accounting';
     if (target === 'dashboard-panel') allowed = canViewDashboard(user);
     navItem.style.removeProperty('display');
@@ -928,6 +932,9 @@ export function applyUserPermissions(user, { refreshOnly = false } = {}) {
   if (!canViewSouth(user)) {
     resetSouthInventory();
     if (state.currentTab === 'south-inventory-panel') switchTab('invoice-panel');
+  }
+  if (!['admin','accounting'].includes(role) && ['inventory-panel','materials-panel','production-panel'].includes(state.currentTab)) {
+    switchTab('invoice-panel');
   }
   if (refreshOnly) return;
   if (role === 'sale') {

@@ -107,6 +107,7 @@ function maintenanceHarness() {
     resetAuthenticatedBusinessState() {},
     resetRealtimeEventMetrics() {},
     resetInventoryPanel: () => { calls.inventoryReset++; },
+    resetBomPanel() {},
     resetInvoiceLookupSession() {},
     resetInvoiceBuilder() {},
     showToast: (...args) => calls.toasts.push(args),

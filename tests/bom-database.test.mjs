@@ -34,7 +34,7 @@ before(async()=>{
     ('accounting','${accounting}','accounting','Accounting','accounting'),
     ('sale','${sale}','sale','Sale','sale');
     INSERT INTO public.products(id,code,brand,name,package_type) VALUES('sku-a','A-LON','TEST','Sơn A','Lon');`);
-  for(const name of ['0088_integrated_inventory_free_budget.sql','0089_inventory_sync_toggle.sql','0091_inventory_page_limit.sql','0092_bom_two_stage.sql','0093_bom_item_unit_edit.sql','0094_repair_bom_item_unit_edit.sql','0101_product_packaging_items.sql','0163_bom_accounting_edit.sql'])
+  for(const name of ['0088_integrated_inventory_free_budget.sql','0089_inventory_sync_toggle.sql','0091_inventory_page_limit.sql','0092_bom_two_stage.sql','0093_bom_item_unit_edit.sql','0094_repair_bom_item_unit_edit.sql','0101_product_packaging_items.sql','0163_bom_accounting_edit.sql','0164_production_search.sql'])
     try{await db.exec(await read(name));}catch(error){throw new Error(`${name}: ${error.message}\n${error.where||''}`);}
 });
 after(async()=>{if(db)await db.close();});
@@ -104,6 +104,32 @@ test('production is atomic, idempotent and conserves stock',async()=>{
   assert.equal(await balance('bom_item_balances','item_id',packId),95);
   assert.equal(await balance('inventory_balances','product_id','sku-a'),5);
   assert.equal(Number(await value("SELECT count(*) AS value FROM public.inventory_movements WHERE kind='production' AND production_run_id IS NOT NULL")),1);
+});
+
+test('production screens search the full list with the right output labels and status',async()=>{
+  await db.exec("RESET ROLE; UPDATE public.products SET variant_code='A-TEST-LON' WHERE id='sku-a'");
+  await role(accounting);
+  const list=(mode,filters={})=>rpc('rpc_bom_window',{mode,limit:15,...filters});
+  const raw=await list('items',{kind:'raw',query:'raw'});
+  assert.deepEqual(raw.rows.map(row=>row.id),[rawId]);
+  assert.equal((await list('items',{kind:'packaging',query:'raw'})).rows.length,0);
+  assert.equal((await list('skus',{query:'a-test-lon'})).rows[0].code,'A-TEST-LON');
+  assert.equal((await list('recipes',{status:'draft'})).rows.length,0);
+  const recipes=await list('recipes',{status:'released',query:'a-test-lon'});
+  assert.equal(recipes.rows[0].output_name,'Sơn A');
+  assert.equal(recipes.rows[0].unit,'Lon');
+  assert.equal(recipes.rows[0].brand,'TEST');
+  assert.equal((await list('runs',{query:'không tồn tại'})).rows.length,0);
+  const runs=await list('runs',{query:'semi'});
+  assert.equal(runs.rows.length,1);
+  assert.equal(runs.rows[0].output_code,'SEMI');
+  assert.equal(runs.rows[0].unit,'kg');
+  const first=await list('runs',{limit:1});
+  const second=await list('runs',{limit:1,cursor:first.nextCursor});
+  assert.notEqual(first.rows[0].id,second.rows[0].id);
+  assert.equal(second.hasMore,false);
+  assert.equal((await list('runs',{query:'A-TEST-LON'})).rows[0].output_code,'A-TEST-LON');
+  await db.exec("RESET ROLE; UPDATE public.products SET variant_code=NULL WHERE id='sku-a'");
 });
 
 test('sale and return move only the finished SKU after production',async()=>{

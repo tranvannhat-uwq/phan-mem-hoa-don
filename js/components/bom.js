@@ -1,7 +1,7 @@
 import { state } from '../state.js';
 import { showToast, safeCreateIcons, formatDateTime } from '../utils.js';
-import { bomGateway } from '../services/bom.js?v=20261230-bom-v1';
-import { setupInputPicker } from './input-picker.js?v=20261230-bom-v1';
+import { bomGateway } from '../services/bom.js?v=20261230-stock-v2';
+import { setupInputPicker } from './input-picker.js?v=20261230-stock-v2';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const number=value=>Number(value||0).toLocaleString('vi-VN',{maximumFractionDigits:4});
@@ -22,44 +22,93 @@ const session=()=>state.currentUser?`${state.currentUser.authUserId||state.curre
 const admin=()=>state.currentUser?.role==='admin';
 const canEditItem=()=>['admin','accounting'].includes(state.currentUser?.role);
 
+let itemKind='',recipeStatus='';
 export function resetBomPanel(){
   requestId++;loading=false;busy=false;actor='';errorText='';data=null;page=0;cursors=[null];query='';mode='items';
+  itemKind='';recipeStatus='';
   modal?.remove();modal=null;host?.remove();host=null;bomGateway.clear();
-  const panel=document.getElementById('inventory-panel');if(panel)delete panel.dataset.bomOpen;
-  const stock=document.getElementById('inventory-stock-view');if(stock)stock.hidden=false;
 }
-export function openBomPanel(){
-  const panel=document.getElementById('inventory-panel');
-  if(!panel||!canEditItem())return;
-  if(host){host.hidden=false;document.getElementById('inventory-stock-view').hidden=true;return;}
-  actor=session();panel.dataset.bomOpen='true';document.getElementById('inventory-stock-view').hidden=true;
+export function renderBomPanel(){
+  const materials=state.currentTab==='materials-panel';
+  if(!materials&&state.currentTab!=='production-panel')return;
+  const panel=document.getElementById(state.currentTab);
+  if(!panel?.classList.contains('active')||!canEditItem()){if(host)resetBomPanel();return;}
+  if(host?.parentElement===panel&&actor===session())return;
+  if(host)resetBomPanel();
+  actor=session();mode=materials?'items':'recipes';
   host=document.createElement('section');host.id='bom-panel';host.className='bom-panel';
-  host.innerHTML=`<div class="inventory-header"><div><h2>Cấu hình sản phẩm BOM</h2><p>Nguyên liệu → bán thành phẩm → đóng gói SKU. Định mức được lưu theo phiên bản.</p></div>
-    <button type="button" class="btn btn-secondary" data-bom="close">Về tồn kho</button></div>
-    <div class="inventory-toolbar bom-toolbar">
-      <div class="inventory-view-switch bom-navigation" role="group" aria-label="Nội dung cấu hình BOM"><button type="button" class="inventory-view-tab" data-bom-view="items" aria-pressed="false">Vật tư & tồn</button>
-      <button type="button" class="inventory-view-tab" data-bom-view="recipes" aria-pressed="false">Công thức BOM</button>
-      <button type="button" class="inventory-view-tab" data-bom-view="runs" aria-pressed="false">Lệnh sản xuất</button></div>
-      <form id="bom-search-form" class="inventory-actions bom-search"><input class="form-control" type="search" name="query" maxlength="80" placeholder="Tìm mã hoặc tên…" aria-label="Tìm BOM"><button type="submit" class="btn btn-secondary">Tìm</button></form>
+  host.innerHTML=`
+    <header class="inventory-header">
+      ${materials?`<div class="inventory-view-switch bom-navigation" role="group" aria-label="Lọc loại vật tư">
+        ${[['','Tất cả'],['raw','Nguyên liệu'],['packaging','Bao bì'],['semi','Bán thành phẩm']].map(([kind,label])=>
+          `<button type="button" class="inventory-view-tab" data-bom-kind="${kind}">${label}</button>`).join('')}
+      </div>`:`<div class="inventory-view-switch bom-navigation" role="group" aria-label="Nội dung sản xuất">
+        <button type="button" class="inventory-view-tab" data-bom-view="recipes"><i data-lucide="book-open"></i>Công thức</button>
+        <button type="button" class="inventory-view-tab" data-bom-view="runs"><i data-lucide="clipboard-list"></i>Lệnh sản xuất</button>
+      </div>`}
       <div class="inventory-actions bom-create" id="bom-create-actions"></div>
-    </div><p id="bom-error" class="inventory-error" role="alert" hidden></p>
-    <div class="table-responsive"><table class="table bom-table"><thead id="bom-head"></thead><tbody id="bom-body"></tbody></table></div>
-    <div class="inventory-pagination"><span id="bom-page-label"></span><div class="inventory-actions"><button type="button" class="btn btn-secondary" data-bom="previous">Trang trước</button><button type="button" class="btn btn-secondary" data-bom="next">Trang sau</button></div></div>`;
-  panel.insertBefore(host,panel.querySelector('#inventory-stock-view'));
+    </header>
+    <section class="tn-list">
+      <form id="bom-search-form" class="tn-tools" role="search">
+        <div class="inventory-search-field"><i data-lucide="search"></i><input class="form-control" type="search" name="query" maxlength="80" autocomplete="off"
+          placeholder="${materials?'Tìm theo mã hoặc tên vật tư…':'Tìm mã, tên hoặc nhãn sản phẩm đầu ra…'}" aria-label="${materials?'Tìm vật tư':'Tìm sản phẩm đầu ra'}"></div>
+        ${materials?'':`<select name="status" class="form-control" aria-label="Trạng thái công thức">
+          <option value="">Mọi trạng thái</option><option value="released">Đang áp dụng</option><option value="draft">Bản nháp</option><option value="superseded">Đã thay thế</option>
+        </select>`}
+        <button type="submit" class="btn btn-primary">Tìm kiếm</button>
+        <button type="button" class="btn btn-secondary" data-bom="refresh" aria-label="Tải lại dữ liệu" title="Tải lại dữ liệu"><i data-lucide="refresh-cw"></i></button>
+      </form>
+      <div class="tn-caption"><span id="bom-hint"></span><button type="button" class="tn-link" data-bom="clear-query" hidden>Xóa bộ lọc</button></div>
+      <p id="bom-error" class="inventory-error" role="alert" hidden></p>
+      <div class="table-responsive"><table class="table bom-table"><thead id="bom-head"></thead><tbody id="bom-body"></tbody></table></div>
+      <div class="inventory-pagination"><span id="bom-page-label" role="status"></span><div class="inventory-actions"><button type="button" class="btn btn-secondary" data-bom="previous">Trang trước</button><button type="button" class="btn btn-secondary" data-bom="next">Trang sau</button></div></div>
+    </section>`;
+  panel.append(host);
   host.addEventListener('click',onClick);
   const search=host.querySelector('#bom-search-form');
   search.addEventListener('submit',event=>{event.preventDefault();query=search.elements.query.value.trim();restart(true);});
+  search.elements.status?.addEventListener('change',event=>{
+    recipeStatus=event.target.value;query=search.elements.query.value.trim();restart(true);
+  });
   search.elements.query.addEventListener('input',event=>{
     if(query&&!event.target.value){query='';restart();}
   });
-  draw();void load();
+  void load();
+}
+function changeMode(next,status=''){
+  mode=next;recipeStatus=status;query='';itemKind='';
+  host.querySelector('[name="query"]').value='';
+  restart(true);
 }
 function emptyResults(){
   if(errorText)return '';
-  if(mode!=='items')return 'Chưa có dữ liệu trong phạm vi đang xem.';
-  if(!query)return 'Chưa có vật tư trong danh mục.';
-  return `Không tìm thấy vật tư nào có mã hoặc tên chứa “${esc(query)}”.
-    <button type="button" class="btn btn-secondary btn-sm" data-bom="clear-query">Xem tất cả vật tư</button>`;
+  if(query||itemKind||recipeStatus){
+    const label=mode==='items'?'vật tư':mode==='recipes'?'công thức':'lệnh sản xuất';
+    return `Không tìm thấy ${label}${query?` phù hợp với “${esc(query)}”`:' theo bộ lọc này'}.
+      <button type="button" class="btn btn-secondary btn-sm" data-bom="clear-query">Xem tất cả ${label}</button>`;
+  }
+  if(mode==='items')return 'Chưa có vật tư trong danh mục.';
+  if(mode==='runs')return 'Chưa ghi nhận lệnh sản xuất nào. Chọn công thức đang áp dụng để lập lệnh đầu tiên.';
+  return admin()?'Chưa có công thức. Chọn “Tạo công thức” để khai báo thành phần và định mức cho một mẻ.':
+    'Chưa có công thức. Admin cần tạo và áp dụng công thức trước khi kế toán lập lệnh.';
+}
+function outputLabel(row){
+  return [row.output_code,row.output_name,row.brand].filter(Boolean).join(' · ')||row.output_id;
+}
+function productionRow(row){
+  const recipe=mode==='recipes',id=esc(row.id);
+  const action=(key,label,primary=false)=>`<button type="button" class="btn ${primary?'btn-primary':'btn-secondary'} btn-sm" data-bom="${key}" data-id="${id}">${label}</button>`;
+  return `<tr>
+    ${recipe?'':`<td>${esc(formatDateTime(row.created_at))}</td>`}
+    <td><span class="bom-cell-main"><strong>${esc(outputLabel(row))}</strong><small>${esc(names[row.output_kind])}</small></span></td>
+    <td>v${number(row.version)}</td>
+    ${recipe?`<td><span class="bom-status" data-status="${esc(row.status)}">${esc(statuses[row.status])}</span></td>`:''}
+    <td>${number(row.output_quantity)} ${esc(row.unit)}</td>
+    <td><div class="inventory-actions">${recipe?`
+      ${action('detail','Xem')}
+      ${admin()?action('edit-recipe',row.status==='draft'?'Sửa nháp':'Tạo phiên bản'):''}
+      ${admin()&&row.status==='draft'?action('publish','Áp dụng',true):''}
+      ${row.status==='released'?action('run','Lập lệnh',true):''}`:action('run-detail','Xem lệnh')}</div></td></tr>`;
 }
 function itemRow(row){
   const id=esc(row.id), code=esc(row.code);
@@ -79,26 +128,33 @@ function draw(){
   if(!host)return;
   host.dataset.mode=mode;
   host.querySelector('#bom-error').hidden=!errorText;host.querySelector('#bom-error').textContent=errorText;
-  host.querySelectorAll('[data-bom-view]').forEach(button=>{
-    const active=button.dataset.bomView===mode;
+  const materials=mode==='items',recipes=mode==='recipes';
+  const search=host.querySelector('#bom-search-form');
+  if(search.elements.status){
+    search.elements.status.hidden=!recipes;
+    search.elements.status.value=recipeStatus;
+  }
+  host.querySelectorAll('[data-bom-view],[data-bom-kind]').forEach(button=>{
+    const active=materials?button.dataset.bomKind===itemKind:button.dataset.bomView===mode;
     button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));
   });
-  host.querySelector('#bom-create-actions').innerHTML=mode==='items'
-    ? admin()?'<button type="button" class="btn btn-primary" data-bom="new-item">Thêm vật tư</button>':''
-    : mode==='recipes'&&admin()?'<button type="button" class="btn btn-primary" data-bom="new-recipe">Tạo BOM</button>':'';
-  host.querySelector('#bom-head').innerHTML=mode==='items'
+  host.querySelector('#bom-create-actions').innerHTML=materials
+    ? admin()?'<button type="button" class="btn btn-primary" data-bom="new-item"><i data-lucide="plus"></i>Thêm vật tư</button>':''
+    : recipes?(admin()?'<button type="button" class="btn btn-primary" data-bom="new-recipe"><i data-lucide="plus"></i>Tạo công thức</button>':'')
+      : '<button type="button" class="btn btn-primary" data-bom="choose-recipe"><i data-lucide="plus"></i>Lập lệnh sản xuất</button>';
+  host.querySelector('#bom-hint').textContent=materials?'Nhập hoặc xuất bằng Phiếu vật tư. Chọn Kiểm kê để ghi số thực đếm.':
+    recipes?'Chọn Lập lệnh trên công thức đang áp dụng để xem lượng tiêu hao và ghi sản xuất.':
+    'Các lệnh đã ghi nhận được xếp từ mới đến cũ. Mở từng lệnh để xem lượng tiêu hao.';
+  host.querySelector('.tn-caption [data-bom="clear-query"]').hidden=!(query||itemKind||recipeStatus);
+  host.querySelector('#bom-head').innerHTML=materials
     ? '<tr><th>Mã / Tên</th><th>Loại</th><th>Đơn vị gốc</th><th>Tồn</th><th>Quy đổi mua</th><th>Thao tác</th></tr>'
-    : mode==='recipes'?'<tr><th>Đầu ra</th><th>Phiên bản</th><th>Trạng thái</th><th>Sản lượng chuẩn</th><th></th></tr>'
-      :'<tr><th>Ngày</th><th>Đầu ra</th><th>Phiên bản</th><th>Sản lượng</th><th></th></tr>';
+    : recipes?'<tr><th>Đầu ra</th><th>Phiên bản</th><th>Trạng thái</th><th>Sản lượng chuẩn</th><th>Thao tác</th></tr>'
+      :'<tr><th>Ngày</th><th>Đầu ra</th><th>Phiên bản</th><th>Sản lượng</th><th>Thao tác</th></tr>';
   const rows=data?.rows||[];
-  host.querySelector('#bom-body').innerHTML=loading?`<tr><td colspan="6" class="inventory-empty">Đang tải BOM…</td></tr>`
-    :!rows.length?`<tr><td colspan="6" class="inventory-empty">${emptyResults()}</td></tr>`
-      :rows.map(row=>mode==='items'
-        ? itemRow(row)
-        :mode==='recipes'
-          ? `<tr><td><span class="bom-cell-main"><strong>${esc(row.output_name||row.output_id)}</strong><small>${esc(names[row.output_kind])} · ${esc(row.output_id)}</small></span></td><td>v${number(row.version)}</td><td>${esc(statuses[row.status])}</td><td>${number(row.output_quantity)}</td><td><div class="inventory-actions"><button class="btn btn-secondary btn-sm" data-bom="detail" data-id="${esc(row.id)}">Xem</button>${admin()?`<button class="btn btn-secondary btn-sm" data-bom="edit-recipe" data-id="${esc(row.id)}">${row.status==='draft'?'Sửa nháp':'Tạo phiên bản'}</button>`:''}${admin()&&row.status==='draft'?`<button class="btn btn-primary btn-sm" data-bom="publish" data-id="${esc(row.id)}">Áp dụng</button>`:''}${row.status==='released'?`<button class="btn btn-primary btn-sm" data-bom="run" data-id="${esc(row.id)}">Sản xuất</button>`:''}</div></td></tr>`
-          :`<tr><td>${esc(formatDateTime(row.created_at))}</td><td>${esc(names[row.output_kind])} · ${esc(row.output_id)}</td><td>v${number(row.version)}</td><td>${number(row.output_quantity)}</td><td><button class="btn btn-secondary btn-sm" data-bom="run-detail" data-id="${esc(row.id)}">Xem</button></td></tr>`).join('');
-  host.querySelector('#bom-page-label').textContent=`Trang ${page+1} · tối đa 15 dòng/trang`;
+  host.querySelector('#bom-body').innerHTML=loading||!rows.length
+    ?`<tr><td colspan="${materials?6:5}" class="inventory-empty">${loading?'Đang tải dữ liệu…':emptyResults()}</td></tr>`
+    :rows.map(materials?itemRow:productionRow).join('');
+  host.querySelector('#bom-page-label').textContent=loading?'Đang tải…':`Trang ${page+1} · ${rows.length} ${materials?'vật tư':recipes?'công thức':'lệnh'}`;
   host.querySelector('[data-bom="previous"]').disabled=loading||busy||page===0;
   host.querySelector('[data-bom="next"]').disabled=loading||busy||!data?.hasMore;
   safeCreateIcons();
@@ -107,7 +163,7 @@ async function load(force=false){
   if(!host||loading)return;
   const id=++requestId,scope=session();loading=true;errorText='';draw();
   try{
-    const value=await bomGateway.read({mode,query,cursor:cursors[page],limit:15},{force});
+    const value=await bomGateway.read({mode,query,kind:itemKind||undefined,status:recipeStatus||undefined,cursor:cursors[page],limit:15},{force});
     if(id===requestId&&scope===session()){data=value;draw();}
   }catch(error){if(id===requestId&&scope===session()){data=null;errorText=error.message;}}
   finally{if(id===requestId&&scope===session()){loading=false;draw();}}
@@ -116,14 +172,16 @@ function restart(force=false){requestId++;loading=false;errorText='';page=0;curs
 async function mutate(action){if(busy)return;busy=true;draw();try{await action();restart();}catch(error){showToast(error.message,'danger');}finally{busy=false;draw();}}
 async function onClick(event){
   const button=event.target.closest('button');if(!button||button.disabled||busy)return;
-  if(button.dataset.bomView){mode=button.dataset.bomView;query='';host.querySelector('[name="query"]').value='';restart();return;}
-  const action=button.dataset.bom;
-  if(action==='clear-query'){query='';host.querySelector('[name="query"]').value='';restart(true);return;}
-  if(action==='close'){
-    resetBomPanel();
-    document.querySelector('#inventory-panel [data-inventory-action="refresh"]')?.click();
-    return;
+  const request=requestId;
+  if(button.dataset.bomView)return changeMode(button.dataset.bomView);
+  if(button.hasAttribute('data-bom-kind')){
+    itemKind=button.dataset.bomKind;
+    query=host.querySelector('[name="query"]').value.trim();restart(true);return;
   }
+  const action=button.dataset.bom;
+  if(action==='clear-query')return changeMode(mode);
+  if(action==='choose-recipe')return changeMode('recipes','released');
+  if(action==='refresh'){bomGateway.clear();restart(true);return;}
   if(action==='previous'){page--;data=null;void load();return;}
   if(action==='next'&&data?.hasMore){cursors[++page]=data.nextCursor;data=null;void load();return;}
   const row=data?.rows?.find(item=>item.id===button.dataset.id);
@@ -136,22 +194,25 @@ async function onClick(event){
   if(action==='run-detail'&&row){
     try{
       const detail=(await bomGateway.read({mode:'runDetail',id:row.id,limit:1})).rows[0];
+      if(request!==requestId)return;
       if(!detail)throw new Error('Không tìm thấy lệnh sản xuất.');
-      runDetail(detail);
+      runDetail(detail,row);
     }catch(error){showToast(error.message,'danger');}
     return;
   }
   if(action==='publish'&&row){
-    if(!confirm(`Áp dụng BOM v${row.version} cho ${row.output_name||row.output_id}? Các lệnh mới sẽ dùng phiên bản này.`))return;
+    if(!confirm(`Áp dụng công thức v${row.version} cho ${outputLabel(row)}? Các lệnh mới sẽ dùng phiên bản này.`))return;
     return mutate(async()=>{await bomGateway.publish(row.id);showToast('Đã áp dụng phiên bản BOM.','success');});
   }
   if(['detail','edit-recipe','run'].includes(action)&&row){
     try{
       const detail=(await bomGateway.read({mode:'detail',id:row.id,limit:1})).rows[0];
+      if(request!==requestId)return;
       if(!detail)throw new Error('Không tìm thấy BOM.');
-      if(action==='detail')recipeDetail(detail);
-      else if(action==='edit-recipe')recipeEditor(detail);
-      else runEditor(detail);
+      const recipe={...detail,label:outputLabel(row),unit:row.unit};
+      if(action==='detail')recipeDetail(recipe);
+      else if(action==='edit-recipe')recipeEditor(recipe);
+      else runEditor(recipe);
     }catch(error){showToast(error.message,'danger');}
   }
 }
@@ -172,7 +233,14 @@ function openModal(title,body,onSubmit,options={}){
     event.preventDefault();const form=event.currentTarget,save=form.querySelector('[type="submit"]');
     if(save.disabled)return;save.disabled=true;
     const box=form.querySelector('.bom-form-error');box.hidden=true;
-    try{const result=await onSubmit(form);close();if(options.onSuccess)await options.onSuccess(result);restart();}catch(error){
+    try{
+      const result=await onSubmit(form);
+      if(!currentModal.isConnected)return;
+      close();
+      if(options.onSuccess)await options.onSuccess(result);
+      if(options.nextMode)changeMode(options.nextMode);
+      else restart();
+    }catch(error){
       if(currentModal.isConnected){box.textContent=error.message;box.hidden=false;}else showToast(error.message,'danger');
     }finally{if(save.isConnected)save.disabled=false;}
   };
@@ -181,7 +249,8 @@ function openModal(title,body,onSubmit,options={}){
 }
 function itemEditor(row,options={}){
   if(row ? !canEditItem() : !admin())return;
-  const kindOptions=options.kindOnly?`<option value="${esc(options.kindOnly)}">${esc(names[options.kindOnly])}</option>`:['raw','packaging','semi'].map(kind=>`<option value="${kind}" ${row?.kind===kind?'selected':''}>${names[kind]}</option>`).join('');
+  const selectedKind=row?.kind||itemKind||'raw';
+  const kindOptions=options.kindOnly?`<option value="${esc(options.kindOnly)}">${esc(names[options.kindOnly])}</option>`:['raw','packaging','semi'].map(kind=>`<option value="${kind}" ${selectedKind===kind?'selected':''}>${names[kind]}</option>`).join('');
   const form=openModal(options.kindOnly==='semi'?'Thêm bán thành phẩm':row?'Sửa vật tư':'Thêm vật tư',`
     ${options.kindOnly?'<p class="bom-quick-item-intro">Tạo mục đầu ra trong danh sách vật tư, rồi quay lại công thức đang nhập.</p>':''}
     <label>Mã vật tư<input class="form-control" name="code" maxlength="60" required value="${esc(row?.code)}"></label>
@@ -268,15 +337,16 @@ function itemPostEditor(row,countOnly=false){
 }
 function recipeDetail(recipe){
   openModal(`BOM v${recipe.version} · ${statuses[recipe.status]}`,`
-    <p>Đầu ra: <strong>${esc(names[recipe.outputKind])} · ${esc(recipe.outputId)}</strong><br>Sản lượng chuẩn: ${number(recipe.outputQuantity)}</p>
+    <p>Đầu ra: <strong>${esc(names[recipe.outputKind])} · ${esc(recipe.label)}</strong><br>Sản lượng chuẩn: ${number(recipe.outputQuantity)} ${esc(recipe.unit)}</p>
     <div class="table-responsive"><table class="table"><thead><tr><th>Thành phần</th><th>Định mức</th></tr></thead><tbody>${recipe.lines.map(line=>`<tr><td>${esc(line.code)} · ${esc(line.name)}</td><td>${number(line.quantity)} ${esc(line.unit)}</td></tr>`).join('')}</tbody></table></div>
     <p>${esc(recipe.note||'')}</p>`);
 }
-function runDetail(run){
+function runDetail(run,row){
   const snapshot=run.snapshot;
-  openModal(`Lệnh sản xuất ${run.id}`,`
-    <p>${esc(formatDateTime(run.createdAt))} · ${esc(names[snapshot.outputKind])} ${esc(snapshot.outputId)} · BOM v${number(snapshot.version)}</p>
-    <p>Sản lượng thực tế: <strong>${number(run.quantity)}</strong> / chuẩn ${number(snapshot.batchQuantity)}</p>
+  openModal('Chi tiết lệnh sản xuất',`
+    <p><strong>${esc(outputLabel(row))}</strong> · ${esc(formatDateTime(run.createdAt))} · Công thức v${number(snapshot.version)}</p>
+    <small>Mã lệnh ${esc(run.id)}</small>
+    <p>Sản lượng thực tế: <strong>${number(run.quantity)} ${esc(row.unit)}</strong> / chuẩn ${number(snapshot.batchQuantity)} ${esc(row.unit)}</p>
     <div class="table-responsive"><table class="table"><thead><tr><th>Thành phần</th><th>Định mức chuẩn</th><th>Tiêu hao thực tế</th></tr></thead><tbody>
       ${snapshot.lines.map(line=>`<tr><td>${esc(line.code)} · ${esc(names[line.kind])}</td><td>${number(line.quantity)} ${esc(line.unit)}</td><td>${number(Number(line.quantity)*Number(run.quantity)/Number(snapshot.batchQuantity))} ${esc(line.unit)}</td></tr>`).join('')}
     </tbody></table></div>`);
@@ -293,7 +363,7 @@ async function lookup(button){
   const result=await bomGateway.read({mode,query:field.value.trim(),kind,limit:15});
   const select=holder.querySelector('[data-bom-choice]');
   select.innerHTML='<option value="">Chọn kết quả</option>'+result.rows.filter(row=>row.is_active!==false)
-    .map(row=>`<option value="${esc(row.id)}">${esc(row.code)} · ${esc(row.name)}</option>`).join('');
+    .map(row=>`<option value="${esc(row.id)}">${esc([row.code,row.name,row.brand,row.unit||row.base_unit].filter(Boolean).join(' · '))}</option>`).join('');
   if(result.hasMore)showToast('Có thêm kết quả; nhập mã chính xác hơn để thu hẹp.','info');
 }
 function recipeLine(stage,selected){const picked=selected&&{id:selected.itemId,label:selected.label||`${selected.code} · ${selected.name}`};return `<article class="bom-line"><div class="bom-line-top"><span class="bom-line-index" aria-hidden="true"></span>
@@ -305,9 +375,9 @@ function recipeEditor(existing,prefill={}){
   if(!admin())return;
   const stage=existing?.outputKind||prefill.stage||'semi';
   const outputPicker=existing
-    ? `<div class="bom-output-lookup bom-output-locked"><strong>${esc(existing.outputId)}</strong><small>Đầu ra được khóa theo phiên bản này</small><input type="hidden" data-bom-choice value="${esc(existing.outputId)}"></div>`
+    ? `<div class="bom-output-lookup bom-output-locked"><strong>${esc(existing.label)}</strong><small>Đầu ra được khóa theo phiên bản này</small><input type="hidden" data-bom-choice value="${esc(existing.outputId)}"></div>`
     : `<div class="bom-output-lookup">${lookupRow(stage,prefill.output)}${stage==='semi'?createSemiButton():''}</div>`;
-  const shell=openModal(existing?`BOM ${existing.status==='draft'?'nháp':'phiên bản mới'}`:'Tạo BOM',`
+  const shell=openModal(existing?`Công thức ${existing.status==='draft'?'nháp':'phiên bản mới'}`:'Tạo công thức',`
     <div class="bom-recipe-intro"><span>${existing?'CHỈNH SỬA CÔNG THỨC':'THIẾT LẬP CÔNG THỨC'}</span><p>Lưu thành bản nháp để rà soát. BOM chỉ ảnh hưởng tồn kho sau khi được áp dụng và có lệnh sản xuất.</p></div>
     <section class="bom-recipe-section"><div class="bom-recipe-section-heading"><span class="bom-step-number">1</span><div><h4>Đầu ra và sản lượng chuẩn</h4><p>Chọn công đoạn, sản phẩm đầu ra và lượng tạo ra trong một mẻ.</p></div></div>
       <fieldset class="bom-stage-picker" aria-label="Chọn công đoạn">
@@ -331,7 +401,7 @@ function recipeEditor(existing,prefill={}){
       await bomGateway.saveDraft({outputKind,outputId,outputQuantity:Number(form.querySelector('[name="outputQuantity"]').value),
         note:form.querySelector('[name="note"]').value.trim(),lines});
       showToast('Đã lưu bản nháp BOM. Áp dụng khi sẵn sàng sản xuất.','success');
-    });
+    },{nextMode:'recipes'});
   shell.querySelector('.bom-modal').classList.add('bom-recipe-modal');
   shell.querySelector('.modal-footer').insertAdjacentHTML('afterbegin','<button type="button" class="btn btn-secondary" data-bom-cancel>Hủy</button>');
   shell.querySelector('[data-bom-cancel]').onclick=()=>shell.querySelector('.modal-close').click();
@@ -392,19 +462,20 @@ function recipeEditor(existing,prefill={}){
 }
 function runEditor(recipe){
   const key=crypto.randomUUID();
-  const shell=openModal(`Sản xuất theo BOM v${recipe.version}`,`
-    <p>Đầu ra: <strong>${esc(names[recipe.outputKind])} · ${esc(recipe.outputId)}</strong></p>
+  const shell=openModal(`Lập lệnh sản xuất · Công thức v${recipe.version}`,`
+    <p>Đầu ra: <strong>${esc(names[recipe.outputKind])} · ${esc(recipe.label)} · ${esc(recipe.unit)}</strong></p>
     <label>Sản lượng thực hiện<input class="form-control" name="quantity" type="number" min="0.0001" max="100000000" step="0.0001" value="${esc(recipe.outputQuantity)}" required></label>
     <div id="bom-preview" class="inventory-status"></div>
-    <p>Lệnh sẽ trừ đủ tất cả thành phần và cộng đầu ra trong cùng giao dịch. Thiếu tồn sẽ hủy toàn bộ lệnh.</p>`,async form=>{
+    <p>Khi ghi lệnh, hệ thống trừ vật tư và cộng đầu ra vào ${recipe.outputKind==='semi'?'Kho nguyên liệu (bán thành phẩm)':'Kho sản phẩm'}. Nếu thiếu vật tư, toàn bộ lệnh sẽ không được ghi.</p>`,async form=>{
       const quantity=Number(form.querySelector('[name="quantity"]').value);
       await bomGateway.run({requestKey:key,versionId:recipe.id,quantity});
       showToast('Đã ghi lệnh sản xuất và cập nhật tồn.','success');
-    });
+    },{nextMode:'runs'});
+  shell.querySelector('[type="submit"]').textContent='Ghi lệnh và cập nhật kho';
   const preview=()=>{
     const ratio=Number(shell.querySelector('[name="quantity"]').value)/Number(recipe.outputQuantity);
     shell.querySelector('#bom-preview').innerHTML=Number.isFinite(ratio)&&ratio>0
-      ? recipe.lines.map(line=>`${esc(line.code)}: <strong>${number(Number(line.quantity)*ratio)} ${esc(line.unit)}</strong>`).join(' · ')
+      ? recipe.lines.map(line=>`<div>${esc(line.code)} · ${esc(line.name)} <strong>${number(Number(line.quantity)*ratio)} ${esc(line.unit)}</strong></div>`).join('')
       :'Nhập sản lượng để xem mức tiêu hao.';
   };
   shell.querySelector('[name="quantity"]').oninput=preview;preview();

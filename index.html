@@ -41,7 +41,7 @@
   
   <script defer src="js/vendor/chart.js?v=20261105-order-discount-v1"></script>
   <!-- Style CSS -->
-  <link rel="stylesheet" href="style.css?v=20261230-bom-v1">
+  <link rel="stylesheet" href="style.css?v=20261230-stock-v2">
 </head>
 <body>
 
@@ -216,7 +216,19 @@
             <li class="nav-item inventory-nav-item" data-nav-group="stock">
               <a class="nav-link" data-target="inventory-panel">
                 <i data-lucide="warehouse"></i>
-                Kho Thái Nguyên
+                Kho sản phẩm
+              </a>
+            </li>
+            <li class="nav-item" data-nav-group="stock" hidden>
+              <a class="nav-link" data-target="materials-panel">
+                <i data-lucide="layers"></i>
+                Kho nguyên liệu
+              </a>
+            </li>
+            <li class="nav-item" data-nav-group="stock" hidden>
+              <a class="nav-link" data-target="production-panel">
+                <i data-lucide="factory"></i>
+                Sản xuất
               </a>
             </li>
             <li class="nav-item" data-nav-group="stock" hidden>
@@ -245,7 +257,7 @@
             <li class="nav-item" data-nav-group="stock">
               <a class="nav-link" data-target="products-panel">
                 <i data-lucide="package"></i>
-                Sản phẩm
+                Danh mục sản phẩm
               </a>
             </li>
           </ul>
@@ -722,7 +734,9 @@
 
       <!-- Goods / Inventory & Production Panel -->
       <section id="south-inventory-panel" class="panel" aria-label="Kho Miền Nam"></section>
-      <section id="inventory-panel" class="panel" aria-label="Kho Thái Nguyên"></section>
+      <section id="inventory-panel" class="panel" aria-label="Kho sản phẩm Thái Nguyên"></section>
+      <section id="materials-panel" class="panel" aria-label="Kho nguyên liệu Thái Nguyên"></section>
+      <section id="production-panel" class="panel" aria-label="Sản xuất Thái Nguyên"></section>
       <section id="goods-panel" class="panel">
         <!-- Sub-navigation tabs for Goods module -->
         <div class="goods-sub-tabs-container glass-panel" style="margin-bottom: 1.5rem; display: flex; gap: 0.5rem; padding: 0.75rem;">
@@ -4646,6 +4660,6 @@
   <script src="js/login-entry.js?v=20261105-order-discount-v1"></script>
   <!-- App logic -->
   <script type="module" src="js/customer-care-landing.js?v=20261105-order-discount-v1"></script>
-  <script type="module" src="js/main.js?v=20261230-bom-v1"></script>
+  <script type="module" src="js/main.js?v=20261230-stock-v2"></script>
 </body>
 </html>

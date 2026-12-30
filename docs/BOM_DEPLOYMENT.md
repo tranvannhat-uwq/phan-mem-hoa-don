@@ -42,7 +42,15 @@ bảng đơn hoặc sản phẩm.
 
 ## Ngân sách Free
 
-Trang BOM chỉ tải khi mở từ Quản lý kho. Mỗi trang tối đa 15 dòng (RPC cho phép
+Trong **Kho & hàng hóa**, **Kho sản phẩm** theo dõi tồn thành phẩm ở Thái Nguyên.
+**Kho nguyên liệu** quản lý nguyên liệu, bao bì và bán thành phẩm. Trang **Sản xuất**
+gồm hai thẻ **Công thức** và **Lệnh sản xuất**. Admin tạo và áp dụng công thức,
+sau đó admin hoặc kế toán chọn **Lập lệnh**, kiểm tra mức tiêu hao theo sản lượng
+và ghi lệnh. Sau khi lưu, hệ thống mở danh sách lệnh mới nhất. Kho Miền Nam vẫn
+độc lập. Migration `0164_production_search.sql` bổ sung tìm kiếm thông tin đầu ra
+và lọc trạng thái công thức, giữ nguyên quy tắc ghi kho.
+
+Các trang chỉ tải dữ liệu khi mở. Mỗi trang tối đa 15 dòng (RPC cho phép
 1–30); tìm kiếm chạy trên server và phân trang bằng cursor. Chi tiết chỉ tải
 khi mở một công thức. Không polling, cron, Realtime hoặc upload tệp.
 

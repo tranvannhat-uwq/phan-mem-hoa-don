@@ -1,9 +1,8 @@
 import { state } from '../state.js';
 import { safeCreateIcons, showToast } from '../utils.js';
-import { inventoryGateway } from '../services/inventory.js?v=20261230-bom-v1';
-import { estimateInventoryUsage, validateInventoryDocument, INVENTORY_CACHE_MS, inventoryPreview, inventoryRange, INVENTORY_PAGE_SIZE, INVENTORY_STOCK_PAGE_SIZE } from '../domain/inventory.js?v=20261230-bom-v1';
-import { openBomPanel, resetBomPanel } from './bom.js?v=20261230-bom-v1';
-import { setupInputPicker } from './input-picker.js?v=20261230-bom-v1';
+import { inventoryGateway } from '../services/inventory.js?v=20261230-stock-v2';
+import { estimateInventoryUsage, validateInventoryDocument, INVENTORY_CACHE_MS, inventoryPreview, inventoryRange, INVENTORY_PAGE_SIZE, INVENTORY_STOCK_PAGE_SIZE } from '../domain/inventory.js?v=20261230-stock-v2';
+import { setupInputPicker } from './input-picker.js?v=20261230-stock-v2';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const quantity = value => Number(value || 0).toLocaleString('vi-VN', { maximumFractionDigits: 4 });
@@ -42,7 +41,6 @@ export function resetInventoryPanel() {
   previousStock = null; historyFilters = movementFilters(); lastSummary = null; targetLabel = ''; cursors = [null]; page = 0;
   loaded = null; loadedAt = 0; loading = false; errorText = ''; draft = null; attemptedRequest = null; saving = false; switchingSync = false;
   requestGeneration++; inventoryGateway.clear();
-  resetBomPanel();
   document.getElementById('inventory-document-host')?.remove();
   const panel = document.getElementById('inventory-panel');
   if (panel) { panel.removeEventListener('click', onClick); panel.replaceChildren(); delete panel.dataset.inventoryReady; }
@@ -66,7 +64,6 @@ export function renderInventoryPanel() {
           <button class="inventory-view-tab" data-inventory-view="movements"><i data-lucide="history"></i>Lịch sử kho</button>
         </div>
         <div class="inventory-actions">
-          <button class="btn btn-secondary" data-inventory-action="bom"><i data-lucide="factory"></i>Vật tư & sản xuất</button>
           <button class="btn btn-primary" data-inventory-action="receipt"><i data-lucide="package-plus"></i>Nhập kho</button>
           <button class="btn btn-secondary" data-inventory-action="issue"><i data-lucide="package-minus"></i>Xuất kho</button>
         </div>
@@ -346,7 +343,6 @@ function onClick(event) {
     settings.hidden = !settings.hidden;
     button.setAttribute('aria-expanded',String(!settings.hidden)); return;
   }
-  if (action==='bom') return openBomPanel();
   if (action==='south') return document.querySelector('.nav-link[data-target="south-inventory-panel"]')?.click();
   if (action==='receipt' || action==='issue') return openDocument(action,row);
   if (action==='refresh' && !loading) { inventoryGateway.clear(); loaded = null; showFilters(); void load(true); }
