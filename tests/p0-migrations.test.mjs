@@ -176,7 +176,8 @@ const migrationNames = [
   '0167_thai_nguyen_create_material.sql',
   '0168_thai_nguyen_remove_stocked_material.sql',
   '0169_purchase_group_matching_items.sql',
-  '0170_shared_tint_catalog.sql'
+  '0170_shared_tint_catalog.sql',
+  '0171_tn_purchase_materials.sql'
 ];
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const standaloneWarehouseMigrations = new Set(['0085', '0086', '0087']);

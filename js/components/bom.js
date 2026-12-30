@@ -1,8 +1,8 @@
 import { state } from '../state.js';
-import { confirmWarehouseDelete, closeDeleteDialog } from './tn-delete.js?v=20261230-tint-v1';
+import { confirmWarehouseDelete, closeDeleteDialog } from './tn-delete.js?v=20261230-purchase-tn-v1';
 import { showToast, safeCreateIcons, formatDateTime } from '../utils.js';
-import { bomGateway } from '../services/bom.js?v=20261230-tint-v1';
-import { setupInputPicker } from './input-picker.js?v=20261230-tint-v1';
+import { bomGateway } from '../services/bom.js?v=20261230-purchase-tn-v1';
+import { setupInputPicker } from './input-picker.js?v=20261230-purchase-tn-v1';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const number=value=>Number(value||0).toLocaleString('vi-VN',{maximumFractionDigits:4});
@@ -147,7 +147,7 @@ function draw(){
     ? canEditItem()?`<button type="button" class="btn btn-primary" data-bom="new-item"><i data-lucide="plus"></i>${createLabel(newItemKind())}</button>`:''
     : recipes?(admin()?'<button type="button" class="btn btn-primary" data-bom="new-recipe"><i data-lucide="plus"></i>Tạo công thức</button>':'')
       : '<button type="button" class="btn btn-primary" data-bom="choose-recipe"><i data-lucide="plus"></i>Lập lệnh sản xuất</button>';
-  host.querySelector('#bom-hint').textContent=materials?'Nhập hoặc xuất bằng Phiếu vật tư. Chọn Kiểm kê để ghi số thực đếm.':
+  host.querySelector('#bom-hint').textContent=materials?'Phiếu mua nguyên liệu đã tự cộng kho. Không nhập lại bằng Phiếu vật tư. Chọn Kiểm kê để ghi số thực đếm.':
     recipes?'Chọn Lập lệnh trên công thức đang áp dụng để xem lượng tiêu hao và ghi sản xuất.':
     'Các lệnh đã ghi nhận được xếp từ mới đến cũ. Mở từng lệnh để xem lượng tiêu hao.';
   host.querySelector('.tn-caption [data-bom="clear-query"]').hidden=!(query||itemKind||recipeStatus);

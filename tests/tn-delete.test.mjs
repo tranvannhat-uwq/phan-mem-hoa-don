@@ -123,7 +123,9 @@ test('Thai Nguyen deletes one unused item only, rechecking usage and role on the
     const purchase=(await rpc('rpc_create_purchase_tax_discount',{supplierId,purchaseDate:new Date().toISOString(),
       idempotencyKey:randomUUID(),items:['purchase',item.code].map(code=>({code,name:code,unit:'kg',quantity:1,unitPrice:100}))})).purchase;
     await assert.rejects(remove(mock('purchase')),/phiếu mua/);
-    await remove(item);
+    await assert.rejects(remove(item),/còn tồn/);
+    assert.equal((await rpc('rpc_bom_window',{mode:'items',query:item.code})).rows[0].quantity,1);
+    await remove({...item,expectedQuantity:1,baseUnit:'kg'});
     const saved=await scalar(db,'SELECT rpc_purchase_for_edit($1) AS value',[purchase.id]);
     assert.equal(saved.items[1].code,item.code);
     assert.equal(saved.totalAmount,200);

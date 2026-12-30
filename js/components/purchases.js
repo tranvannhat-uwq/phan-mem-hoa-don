@@ -7,8 +7,8 @@ import {
   dbEditPurchase,
   dbGetPurchaseForEdit,
   dbRecordSupplierPayment
-} from '../services/supabase.js?v=20261230-tint-v1';
-import { bomGateway } from '../services/bom.js?v=20261230-tint-v1';
+} from '../services/supabase.js?v=20261230-purchase-tn-v1';
+import { bomGateway } from '../services/bom.js?v=20261230-purchase-tn-v1';
 
 let pendingPurchaseKey = '';
 let purchaseItemRowSequence = 0;
@@ -121,7 +121,7 @@ function purchaseModal(purchase) {
             <section class="purchase-entry-card purchase-entry-items-card">
               <div class="purchase-entry-section-heading purchase-entry-items-heading">
                 <span class="purchase-entry-step">02</span>
-                <div><h4>Hàng hóa / dịch vụ</h4><p>Hàng trùng mã, tên và đơn vị mua được gộp một dòng. Tìm thêm theo hãng để xem giá riêng hoặc chọn Nhập tay.</p></div>
+                <div><h4>Hàng hóa / dịch vụ</h4><p>Nguyên liệu tự nhập Kho Thái Nguyên khi hoàn thành phiếu. Với mã mới nhập tay, dùng đơn vị kg hoặc tạo mã trước tại Kho nguyên liệu. Tìm thêm theo hãng để xem giá riêng.</p></div>
                 <div class="purchase-entry-item-actions">
                   <button type="button" class="btn btn-secondary purchase-entry-add-row" id="btn-add-purchase-item-row"><i data-lucide="plus"></i><span>Thêm dòng</span></button>
                 </div>
@@ -766,6 +766,7 @@ function attachEvents(panel, modal) {
         submit.disabled = false;
       }
       if (!result) return;
+      bomGateway.clear();
       if (editing) {
         showToast('Đã lưu thay đổi phiếu nhập.', 'success');
         close();
@@ -813,7 +814,7 @@ function attachEvents(panel, modal) {
   panel.querySelectorAll('.purchase-cancel-btn').forEach(button => button.addEventListener('click', async event => {
     event.stopPropagation(); const reason = prompt('Nhập lý do hủy phiếu mua:'); if (!reason?.trim()) return;
     const result = await dbCancelPurchase(button.dataset.id, reason.trim());
-    if (result) { showToast('Đã hủy phiếu mua và đảo công nợ/phiếu chi.', 'success'); renderPurchasesPanel(panel); }
+    if (result) { bomGateway.clear(); showToast('Đã hủy phiếu mua và cập nhật công nợ, phiếu chi và tồn nguyên liệu liên quan.', 'success'); renderPurchasesPanel(panel); }
   }));
   panel.querySelectorAll('.purchase-print-btn').forEach(button => button.addEventListener('click', event => {
     event.stopPropagation(); const purchase = state.purchases.find(item => String(item.id) === String(button.dataset.id)); if (purchase) printPurchase(purchase);
