@@ -1,10 +1,10 @@
 import { state } from '../state.js';
 import { formatCurrency as money, safeCreateIcons } from '../utils.js';
-import { formatOrderBusinessDateTime as formatDateTime } from '../domain/order-business-date.js?v=20261230-purchase-group-v1';
-import { buildLinkedReturnLines, previewLinkedReturn } from '../domain/linked-order-return.js?v=20261230-purchase-group-v1';
+import { formatOrderBusinessDateTime as formatDateTime } from '../domain/order-business-date.js?v=20261230-tint-v1';
+import { buildLinkedReturnLines, previewLinkedReturn } from '../domain/linked-order-return.js?v=20261230-tint-v1';
 import {
   dbGetLinkedReturnContext, dbSubmitLinkedReturn, dbVoidLinkedReturn, dbRefreshLinkedReturnState
-} from '../services/supabase.js?v=20261230-purchase-group-v1';
+} from '../services/supabase.js?v=20261230-tint-v1';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -23,6 +23,10 @@ function product(line) {
 }
 
 function stock(line, item) {
+  if (line.tintWarehouse === 'TN') return '<small class="lr-stock">Kho Thái Nguyên · lít</small>';
+  if (line.tintWarehouse === 'MN') return line.tintTracked
+    ? `<small class="lr-stock">Kho Miền Nam · ${item ? '+'+qty(item.quantity)+' lít' : 'lít'}</small>`
+    : '<small class="lr-warning">Đơn trước kiểm kê đầu kỳ · Không cộng Kho Miền Nam</small>';
   if (!line.packs.length) return line.brand === 'NANO10 MN'
     ? '<small class="lr-warning">Chưa có định mức · Không cộng Kho Miền Nam</small>' : '';
   const packs = item?.packs || line.packs;
@@ -70,8 +74,9 @@ function receipts(context, lines) {
 }
 
 function summary(context, preview) {
+  const litres = preview.items.reduce((sum,item)=>sum+Math.round((item.litres||0)*10000),0)/10000;
   return `<div class="lr-summary">
-    <div>Hoàn Kho Miền Nam<strong>+${qty(preview.totalKg)} kg</strong></div>
+    <div>Hoàn Kho Miền Nam<strong>+${qty(preview.totalKg)} kg${litres ? ' · +'+qty(litres)+' lít' : ''}</strong></div>
     <div>Giảm công nợ<strong>${money(preview.total)}</strong></div>
     ${context.customerId ? `<div>Nợ sau trả<strong>${balance(context.debt - preview.total)}</strong></div>` : ''}
   </div>`;

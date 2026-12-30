@@ -1,21 +1,21 @@
 import { state } from '../state.js';
 import { showToast, formatCurrency, formatNumber, safeCreateIcons, formatDateTime, isSameUser, getManagerDisplayName, getCustomerName, getUserById, getUserDisplayName, getCompanyName, normalizeCompanyId, getCompanyIdByBrand, getCanonicalBrandName } from '../utils.js';
-import { dbDeleteOrder, dbDeleteAllOrders, dbCancelOrder, dbRefreshCustomerFinancialState, dbUpdateOrderNotes, dbLoadOrdersForHistoryRange, dbSearchOrdersForHistory, cacheOrdersLocally } from '../services/supabase.js?v=20261230-purchase-group-v1';
-import { ensurePanelCloudData, renderAll } from '../main.js?v=20261230-purchase-group-v1';
-import { openPrintTypeModal, resetInvoiceBuilder, syncInvoiceBusinessDateControl } from './invoice.js?v=20261230-purchase-group-v1';
-import { openHistoryOrderExportModal } from './customers.js?v=20261230-purchase-group-v1';
+import { dbDeleteOrder, dbDeleteAllOrders, dbCancelOrder, dbRefreshCustomerFinancialState, dbUpdateOrderNotes, dbLoadOrdersForHistoryRange, dbSearchOrdersForHistory, cacheOrdersLocally } from '../services/supabase.js?v=20261230-tint-v1';
+import { ensurePanelCloudData, renderAll } from '../main.js?v=20261230-tint-v1';
+import { openPrintTypeModal, resetInvoiceBuilder, syncInvoiceBusinessDateControl } from './invoice.js?v=20261230-tint-v1';
+import { openHistoryOrderExportModal } from './customers.js?v=20261230-tint-v1';
 import {
   getOrderFinancialBreakdown,
   isOrderIncludedInFinancialSummary,
   calculateHistoryFinancialSummary,
   isSalesReturnActive
-} from '../domain/order-financials.js?v=20261230-purchase-group-v1';
+} from '../domain/order-financials.js?v=20261230-tint-v1';
 import { getOrderDisplayCode } from '../domain/order-display.js';
 import { matchesHistoryOrderStatuses } from '../domain/order-status.js';
-import { openLinkedOrderReturn } from './linked-order-return.js?v=20261230-purchase-group-v1';
-import { currentBusinessDateTimeInputValue, orderDateToDateTimeInputValue, formatOrderBusinessDateTime, orderWeekWindow, getOrderServerTime, currentBusinessDateInputValue } from '../domain/order-business-date.js?v=20261230-purchase-group-v1';
-import { normalizeOrderItemsForEditing, resolveOrderCustomerForEditing } from '../domain/order-edit.js?v=20261230-purchase-group-v1';
-import { getApplicablePriceList, normalizePriceListType, PRICE_LIST_TYPES } from '../domain/pricing.js?v=20261230-purchase-group-v1';
+import { openLinkedOrderReturn } from './linked-order-return.js?v=20261230-tint-v1';
+import { currentBusinessDateTimeInputValue, orderDateToDateTimeInputValue, formatOrderBusinessDateTime, orderWeekWindow, getOrderServerTime, currentBusinessDateInputValue } from '../domain/order-business-date.js?v=20261230-tint-v1';
+import { normalizeOrderItemsForEditing, resolveOrderCustomerForEditing } from '../domain/order-edit.js?v=20261230-tint-v1';
+import { getApplicablePriceList, normalizePriceListType, PRICE_LIST_TYPES } from '../domain/pricing.js?v=20261230-tint-v1';
 
 const selectedHistoryOrderIdsForExport = new Set();
 let historyFilterTimer = null;
@@ -1616,7 +1616,20 @@ function loadDraftOrderIntoInvoice(order, isReadOnly = false, isCopy = false) {
   }
   
   // Tải các mặt hàng
-  state.invoiceItems = normalizeOrderItemsForEditing(order.items, state.products)
+  const editableItems = isReadOnly ? order.items : order.items.map(item => {
+    const code = String(item.variantCode || item.productCode || item.code || '').replace(/\s/g, '');
+    if (!/^1300-\d{4}[A-Z]+$/.test(code)) return item;
+    const product = state.products.find(p => p.brand === 'Tinh màu' && p.code.replace(/\s/g, '') === code);
+    if (!product && item.brand !== 'Tinh màu') return item;
+    return {
+      ...item, product, productId: product?.id || item.productId, variantId: product?.id || item.variantId,
+      productGroupId: product?.productGroupId, variantCode: product?.code || item.variantCode,
+      baseCode: product?.code, brand: 'Tinh màu', package: 'Lít', packagingName: 'Lít',
+      unitName: 'Lít', weightOrVolume: 1, specificationSnapshot: 'Lít',
+      tintWarehouse: isCopy ? '' : item.tintWarehouse, colorCode: '', colorPercent: 0, discountPercent: 0
+    };
+  });
+  state.invoiceItems = normalizeOrderItemsForEditing(editableItems, state.products)
     .map(item => ({
       ...item,
       priceListId: item.priceListId || order.pricelistId || ''

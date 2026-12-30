@@ -1,8 +1,8 @@
 const MAX_ITEMS = 2000;
 const kinds = {
-  receipt: ['Nhập kho', 'Cộng số lượng nhập sau quy đổi vào tồn của nhóm hàng (kg).'],
-  issue: ['Xuất kho', 'Trừ số lượng xuất sau quy đổi khỏi tồn của nhóm hàng (kg). Chỉ dùng mã đã có trong Kho Miền Nam.'],
-  count: ['Kiểm kê', 'Ghi khối lượng thực tế của từng nhóm (kg), kể cả 0. Nhóm không có trong phiếu giữ nguyên tồn.']
+  receipt: ['Nhập kho', 'Cộng số lượng nhập sau quy đổi vào tồn của nhóm hàng (kg hoặc lít).'],
+  issue: ['Xuất kho', 'Trừ số lượng xuất sau quy đổi khỏi tồn của nhóm hàng (kg hoặc lít). Chỉ dùng mã đã có trong Kho Miền Nam.'],
+  count: ['Kiểm kê', 'Ghi khối lượng thực tế của sơn (kg) hoặc thể tích tinh màu (lít), kể cả 0. Nhóm không có trong phiếu giữ nguyên tồn.']
 };
 const headers = ['Mã hàng', 'Tên sản phẩm', 'Đơn vị tính', 'Số lượng'];
 const fields = ['code', 'name', 'unit', 'quantity'];
@@ -43,7 +43,7 @@ function normalizeItems(items, kind, rowNumbers) {
     }
     const name = text(1, 160);
     const unit = text(2, 32);
-    if (kind === 'count' && unit && unit.toLowerCase() !== 'kg') fail('Kiểm kê chỉ dùng mã nhóm và đơn vị kg.');
+    if (kind === 'count' && unit && !['kg','lít'].includes(unit.toLowerCase())) fail('Kiểm kê chỉ dùng mã nhóm và đơn vị kg hoặc lít.');
     let quantity = item.quantity;
     if (typeof quantity === 'string') {
       const input = quantity.trim();
@@ -235,7 +235,7 @@ export function downloadSouthTemplate(XLSX, kind, catalog = []) {
     ['Với mã đã có, chỉ cần nhập Mã hàng và Số lượng. Có thể bỏ trống tên và đơn vị tính.'],
     ...(kind === 'issue' ? [] : [['Để tạo nhóm mới, nhập mã nhóm mới, tên nhóm, đơn vị kg và số lượng tính bằng kg.']]),
     ...(kind === 'count' ? [
-      ['Chỉ nhập mã nhóm và tổng số kg đã kiểm. Mỗi nhóm một dòng. Không dùng mã quy cách đóng gói.']
+      ['Chỉ nhập mã nhóm và số kg hoặc lít đã kiểm. Mỗi nhóm một dòng. Không dùng mã quy cách đóng gói.']
     ] : [
       ['Nhập số thùng, lon hoặc hộp theo mã quy cách. Nếu nhập trực tiếp bằng kg, dùng mã nhóm.'],
       ['Phần mềm nhân số lượng với hệ số kg của mã. Các dòng cùng nhóm sẽ được cộng sau quy đổi.'],
@@ -248,7 +248,7 @@ export function downloadSouthTemplate(XLSX, kind, catalog = []) {
   if (catalog.length) {
     const reference = appendTable(XLSX, book, 'Danh mục', [
       ['Mã hàng', 'Tên sản phẩm', 'Đơn vị tính', 'Kg mỗi đơn vị', 'Mã nhóm', 'Tên nhóm', 'Dùng để kiểm kê'],
-      ...catalog.map(item => [String(item.code), String(item.name), String(item.unit), Number(item.factor),
+      ...catalog.map(item => [String(item.code), String(item.name), String(item.unit), item.unit === 'lít' ? '' : Number(item.factor),
         String(item.groupCode), String(item.groupName), item.code === item.groupCode ? 'Có' : ''])
     ], [24, 45, 18, 18, 26, 48, 22]);
     for (let i = 2; i <= catalog.length + 1; i++) {
@@ -265,22 +265,29 @@ export function exportSouthReport(XLSX, rows, from, to) {
   const book = XLSX.utils.book_new();
   const measures = ['opening', 'receipts', 'issues', 'adjustment', 'closing'];
   const titles = ['Tồn đầu (kg)', 'Nhập (kg)', 'Xuất (kg)', 'Điều chỉnh (kg)', 'Tồn cuối (kg)'];
-  const totals = measures.map(() => 0);
+  const totalsByUnit = new Map();
+  if (rows.some(row => row.unit === 'lít')) titles.forEach((title,i) => { titles[i] = title.replace(' (kg)', ''); });
   const matrix = [['Mã nhóm', 'Tên nhóm', 'Đơn vị tính', ...titles]];
   for (const row of rows) {
-    if (row.unit?.trim().toLowerCase() !== 'kg') throw new Error('Báo cáo Kho Miền Nam chỉ tổng hợp theo nhóm hàng tính bằng kg.');
+    const unit = row.unit?.trim().toLowerCase();
+    if (!['kg','lít'].includes(unit)) throw new Error('Báo cáo Kho Miền Nam chỉ tổng hợp theo nhóm hàng tính bằng kg hoặc lít.');
+    const totals = totalsByUnit.get(unit) || measures.map(() => 0);
+    totalsByUnit.set(unit, totals);
     const values = measures.map((key, index) => {
       const value = row[key];
       if (!Number.isFinite(value)) throw new Error('Số liệu báo cáo chưa đầy đủ. Hãy tải lại trước khi xuất.');
       totals[index] += Math.round(value * 10000);
       return value;
     });
-    matrix.push([String(row.code), String(row.name), 'kg', ...values]);
+    matrix.push([String(row.code), String(row.name), unit, ...values]);
   }
   const sheet = appendTable(XLSX, book, 'Nhập xuất tồn', matrix, [24, 48, 18, 18, 18, 18, 18, 18]);
-  XLSX.utils.sheet_add_aoa(sheet, [['TỔNG CỘNG', '', 'kg', ...totals.map(value => value / 10000)]], { origin: -1 });
-  for (let col = 0; col < matrix[0].length; col++) {
-    sheet[XLSX.utils.encode_cell({ r: matrix.length, c: col })].s = { font: { bold: true }, fill: { fgColor: { rgb: 'D9EBFA' } } };
+  XLSX.utils.sheet_add_aoa(sheet, [...totalsByUnit].map(([unit, totals]) =>
+    ['TỔNG CỘNG', '', unit, ...totals.map(value => value / 10000)]), { origin: -1 });
+  for (let offset = 0; offset < totalsByUnit.size; offset++) {
+    for (let col = 0; col < matrix[0].length; col++) {
+      sheet[XLSX.utils.encode_cell({ r: matrix.length + offset, c: col })].s = { font: { bold: true }, fill: { fgColor: { rgb: 'D9EBFA' } } };
+    }
   }
   for (const cell of Object.values(sheet)) {
     if (cell.t === 'n') cell.z = Number.isInteger(cell.v) ? '#,##0;[Red]-#,##0;0' : '#,##0.####;[Red]-#,##0.####;0';
@@ -288,7 +295,7 @@ export function exportSouthReport(XLSX, rows, from, to) {
   }
   const date = value => value.split('-').reverse().join('/');
   appendTable(XLSX, book, 'Kỳ báo cáo', [
-    ['Kho Miền Nam', 'Báo cáo nhập xuất tồn theo nhóm (kg)'], ['Từ ngày', date(from)], ['Đến ngày', date(to)],
+    ['Kho Miền Nam', 'Báo cáo nhập xuất tồn theo đơn vị'], ['Từ ngày', date(from)], ['Đến ngày', date(to)],
     ['Múi giờ', 'Việt Nam (UTC+7)'], ['Số nhóm hàng', rows.length],
     ['Tồn cuối', 'Tồn đầu + Nhập − Xuất + Điều chỉnh kiểm kê']
   ], [24, 52]);

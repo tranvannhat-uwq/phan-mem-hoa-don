@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
+import * as pricing from '../js/domain/pricing.js';
 import * as catalog from '../js/domain/product-catalog.js';
 
 const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
@@ -66,7 +67,7 @@ function invoiceHarness(search) {
   const opened = [];
   const documentEvents = new Map();
   const context = vm.createContext({
-    ...catalog, state, input, list, console, setTimeout, clearTimeout,
+    ...pricing, ...catalog, state, input, list, console, setTimeout, clearTimeout,
     isCloudActive: true,
     window: { addEventListener() {} },
     makeSelectSearchable() {},
@@ -95,12 +96,31 @@ function invoiceHarness(search) {
       },
       refresh() { return refreshInvoiceProductSuggestions(input.value, invoiceProductSearchSequence, input, list); },
       more() { return loadMoreInvoiceProductSuggestions(input.value, invoiceProductSearchSequence, invoiceProductScope(), input, list); },
+      control: southBaseControl,
+      price: resolveProductPrice,
       add: addProductToInvoice,
       setup: setupInvoiceCreator,
       families: () => getInvoiceProductFamilies(state.products)
     };`, context);
   return { ...context.api, state, input, list, requests, toasts, opened, documentEvents };
 }
+
+test('shared tint stays selectable under exclusive labels and requires explicit warehouse with common price', () => {
+  const harness = invoiceHarness(()=>[]);
+  const product = sku('1300-0101 KX','Tinh màu');
+  const item = {product,brand:product.brand};
+  Object.assign(harness.state, {
+    products:[product], pricelists:[{id:'common',name:'Bảng giá chung',type:'general'}],
+    priceListItems:[{priceListId:'common',productId:product.id,price:499000},
+      {priceListId:'dealer',productId:product.id,price:123}]
+  });
+  assert.equal(harness.families().length,1);
+  assert.equal(harness.price(product).price,499000);
+  const html = harness.control(item,0,false);
+  assert.match(html,/item-tint-warehouse.*required/);
+  assert.doesNotMatch(html,/selected/);
+  assert.match(harness.control({...item,tintWarehouse:'MN'},0,true),/value="MN" selected/);
+});
 
 test('a page containing only another brand still exposes Load more and the next eligible family is selectable', async () => {
   const cursor = { code: 'C-40', id: 'other-40' };

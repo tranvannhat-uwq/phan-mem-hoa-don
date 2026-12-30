@@ -13319,8 +13319,10 @@ body.return-modal-open { overflow: hidden; }
   font-size:.75rem;
   white-space:nowrap;
 }
-.invoice-south-base .item-south-base {
-  width:48px;
+.invoice-south-base .item-tint-warehouse { width:125px; }
+.invoice-south-base .item-tint-warehouse:invalid { border-color:#c87400; background:#fff7ea; }
+.invoice-south-base .item-south-base { width:48px; }
+.invoice-south-base select {
   min-height:28px;
   border:1px solid #bbcee8;
   border-radius:6px;

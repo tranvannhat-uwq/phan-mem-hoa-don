@@ -1,8 +1,8 @@
 import { state } from '../state.js';
-import { dbRecordIndependentReturn, dbListIndependentReturns, dbCancelSalesReturn, dbRefreshCustomerFinancialState, getRetentionSessionScope } from '../services/supabase.js?v=20261230-purchase-group-v1';
+import { dbRecordIndependentReturn, dbListIndependentReturns, dbCancelSalesReturn, dbRefreshCustomerFinancialState, getRetentionSessionScope } from '../services/supabase.js?v=20261230-tint-v1';
 import { independentReturnTotal } from '../domain/data-retention.js';
 import { formatCurrency, showToast } from '../utils.js';
-import { printReturnSlip } from './history.js?v=20261230-purchase-group-v1';
+import { printReturnSlip } from './history.js?v=20261230-tint-v1';
 
 const el = id => document.getElementById(`independent-return-${id}`);
 let offset = 0; let loadedScope = ''; let loading = false; let saving = false;
@@ -162,7 +162,7 @@ function addItem() {
     + '<label>Khấu trừ (%)<input class="form-control" data-field="deductionPercent" type="number" min="0" max="100" step="0.01" value="0" required></label>'
     + '<button type="button" class="btn btn-secondary" data-remove>Xóa dòng</button>';
   setupReturnLookup(row.querySelector('[role="combobox"]'), row.querySelector('[data-field="productId"]'),
-    () => state.products.filter(p => p.isActive !== false && !p.isLegacy), productLabel,
+    () => state.products.filter(p => p.isActive !== false && !p.isLegacy && p.brand !== 'Tinh màu'), productLabel,
     product => [product.variantCode, product.brand, product.packageType || product.packagingName].filter(Boolean).join(' · '));
   row.querySelector('[data-remove]').onclick = () => { row.remove(); updateTotal(); };
   row.addEventListener('input', updateTotal);

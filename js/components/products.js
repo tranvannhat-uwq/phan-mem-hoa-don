@@ -1,13 +1,13 @@
 import { state } from '../state.js';
-import { createListPagination } from './list-pagination.js?v=20261230-purchase-group-v1';
+import { createListPagination } from './list-pagination.js?v=20261230-tint-v1';
 import { showToast, safeCreateIcons, getBrandName } from '../utils.js';
 import {
   dbDeleteProduct,
   dbSavePayrollProductGroup,
   dbSaveProductsBulk,
   dbSetPayrollProductGroupActive
-} from '../services/supabase.js?v=20261230-purchase-group-v1';
-import { renderAll } from '../main.js?v=20261230-purchase-group-v1';
+} from '../services/supabase.js?v=20261230-tint-v1';
+import { renderAll } from '../main.js?v=20261230-tint-v1';
 import {
   buildProductFamilies,
   getProductBaseCode,
@@ -273,6 +273,25 @@ export function renderProductsTable() {
   safeCreateIcons();
 }
 
+// A tint's code is also its southern stock key. An old Excel file must
+// never re-enable the retired paint-brand duplicates.
+function validateTintCatalog(products) {
+  const shared = new Map(state.products.filter(p=>p.brandId==='brand_tinhmau').map(p=>[p.id,p]));
+  const codes = new Set([...shared.values()].map(p=>p.code.replace(/\s/g,'')));
+  for (const row of products) {
+    const current = shared.get(row.id);
+    if (!current && !codes.has(row.code.replace(/\s/g,'')) && row.brand !== 'Tinh màu') continue;
+    if (!current || row.brand !== 'Tinh màu' || row.code !== current.code ||
+        row.packageType !== 'Lít' || row.packageWeight !== 1 || !['l','Lít'].includes(row.unitName)) {
+      showToast(`Mã ${row.code} dùng chung ở nhãn Tinh màu. Giữ nguyên mã và quy cách 1 lít khi cập nhật.`, 'danger');
+      return false;
+    }
+    Object.assign(row, {brandId:current.brandId, productGroupId:current.productGroupId,
+      baseCode:current.code, unitName:'Lít', packageWeightUnit:'Lít', displaySpecification:'Lít'});
+  }
+  return true;
+}
+
 function addVariantEditorRow(variant = {}) {
   const body = document.getElementById('prod-variants-body');
   if (!body) return;
@@ -294,7 +313,7 @@ function addVariantEditorRow(variant = {}) {
       <td><input class="form-control variant-weight-input" inputmode="decimal" value="${String(weight).replace('.', ',')}" placeholder="6,3" required></td>
       <td>
         <select class="form-control variant-unit-input">
-          ${['kg', 'g', 'l', 'ml', 'bộ', 'cái'].map(value =>
+          ${['kg', 'g', 'l', 'Lít', 'ml', 'bộ', 'cái'].map(value =>
             `<option value="${value}" ${unit === value ? 'selected' : ''}>${value}</option>`
           ).join('')}
         </select>
@@ -434,6 +453,7 @@ export async function saveProduct() {
     return;
   }
 
+  if (!validateTintCatalog(variants)) return;
   if (!await dbSaveProductsBulk(variants)) return;
   variants.forEach(variant => {
     const existingIndex = state.products.findIndex(product => product.id === variant.id);
@@ -651,6 +671,7 @@ async function processExcelImport() {
     };
   });
 
+  if (!validateTintCatalog(productsToSave)) return;
   if (!await dbSaveProductsBulk(productsToSave)) return;
 
   productsToSave.forEach(product => {

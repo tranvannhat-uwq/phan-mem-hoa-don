@@ -85,6 +85,7 @@ export function buildLinkedReturnLines(order, salesReturns = []) {
     lines.push({
       saleItemId, variantId: text(item.variantId || item.variant_id || item.productId || item.product_id),
       code, name, brand, colorCode, southBase, packs,
+      ...(item.tintWarehouse ? {tintWarehouse:item.tintWarehouse, tintTracked:item.tintTracked===true} : {}),
       specification: text(item.specification || item.specificationSnapshot || item.specification_snapshot || item.packagingName || item.package),
       sold: sold / 1e6, returned: returned / 1e6, remaining: (sold - returned) / 1e6, unitPrice
     });
@@ -123,6 +124,7 @@ export function previewLinkedReturn(lines, selections) {
     const quantity = decimal(selection.quantity === '' ? 0 : selection.quantity, 6);
     if (!Number.isFinite(quantity)) return invalidPreview(`Số lượng trả của ${label} phải từ 0 trở lên và có tối đa 6 chữ số thập phân.`);
     if (!quantity) continue;
+    if (line.tintWarehouse && Number(quantity.toFixed(4)) !== quantity) return invalidPreview('Tinh màu chỉ nhận số lít có tối đa 4 chữ số thập phân.');
     if (quantity > line.remaining) return invalidPreview(`${label} chỉ còn ${line.remaining.toLocaleString('vi-VN', { maximumFractionDigits: 6 })} được phép trả.`);
     const deductionPercent = decimal(selection.deductionPercent === '' ? 0 : selection.deductionPercent ?? 0, 4);
     if (!(deductionPercent >= 0 && deductionPercent <= 100)) {
@@ -143,7 +145,7 @@ export function previewLinkedReturn(lines, selections) {
     total += amount;
     kgUnits += lineKgUnits;
     if (!Number.isSafeInteger(total) || !Number.isSafeInteger(kgUnits)) return invalidPreview('Giá trị hoặc khối lượng hàng trả quá lớn. Vui lòng chia nhỏ phiếu.');
-    items.push({ saleItemId, quantity, deductionPercent, amount, packs, kg: lineKgUnits / 10000 });
+    items.push({ saleItemId, quantity, deductionPercent, amount, packs, ...(line.tintTracked ? {litres:quantity} : {}), kg: lineKgUnits / 10000 });
   }
   if (!items.length) return invalidPreview('Vui lòng nhập số lượng trả cho ít nhất một sản phẩm.');
   return { items, total, totalKg: kgUnits / 10000, error: '' };

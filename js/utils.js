@@ -86,6 +86,7 @@ export function isFestivalBrand(brandName) {
 // Kiểm tra xem nhãn sơn có phải là nhãn dùng chung (không chọn công ty quản lý riêng) hay không
 export function isSharedBrand(brandName, brandsList = []) {
   if (!brandName) return false;
+  if (brandName === 'Tinh màu') return false;
   if (isFestivalBrand(brandName)) return true;
   if (Array.isArray(brandsList) && brandsList.length > 0) {
     const found = brandsList.find(b => b.name && b.name.toLowerCase() === String(brandName).trim().toLowerCase());
@@ -376,7 +377,8 @@ export function getRevenueAttributes(itemBrand, customerAgencyBrand, orderCompan
   const agencyBrand = (customerAgencyBrand && customerAgencyBrand !== 'Tất cả') ? customerAgencyBrand : productBrand;
   const revenueBrand = (isFestivalBrand(productBrand) || isSharedBrand(productBrand, brandsList)) ? agencyBrand : productBrand;
 
-  let revenueCompany = getCompanyIdByBrand(revenueBrand, brandsList) || orderCompanyId || 'ABS_NORTH';
+  const revenueCompany = (productBrand === 'Tinh màu' ? orderCompanyId : getCompanyIdByBrand(revenueBrand, brandsList))
+    || orderCompanyId || 'ABS_NORTH';
 
   return {
     productBrand,

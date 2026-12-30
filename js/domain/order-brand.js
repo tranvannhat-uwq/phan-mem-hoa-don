@@ -1,7 +1,7 @@
 // Only a product's actual brand counts. Never infer the warehouse from revenue or staff.
 const key = value => String(value ?? '').toLowerCase().replace(/\s+/g, '');
 const unrestricted = new Set(['', 'tatca', 'tấtcả', 'all']);
-const companion = new Set(['festiva', 'festivanano']);
+const companion = new Set(['festiva', 'festivanano', 'tinhmàu']);
 
 export function checkOrderBrands(items, assigned, brands = []) {
   const byId = new Map(brands.filter(b => b.id).map(b => [b.id, b.name]));
@@ -17,6 +17,6 @@ export function checkOrderBrands(items, assigned, brands = []) {
   if (!errors.length) return null;
   const reason = errors.some(line => !line.key)
     ? 'Có sản phẩm chưa xác định được nhãn. Hãy chọn lại sản phẩm.'
-    : 'Đại lý chỉ được lấy hàng nhãn ' + label + ' và có thể mua kèm FESTIVA.';
+    : 'Đại lý chỉ được lấy hàng nhãn ' + label + ' và có thể mua kèm FESTIVA và Tinh màu.';
   return { errors, reason };
 }

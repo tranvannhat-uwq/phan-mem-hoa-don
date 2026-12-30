@@ -1,23 +1,23 @@
-import { setupInputPicker } from './input-picker.js?v=20261230-purchase-group-v1';
+import { setupInputPicker } from './input-picker.js?v=20261230-tint-v1';
 import { state } from '../state.js';
 import { canManageSouth, canReadSouthMode } from '../domain/south-access.js';
 import { safeCreateIcons, showToast } from '../utils.js';
-import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261230-purchase-group-v1';
-import { southAccess, readSouth, saveSouth, saveSouthMinimums } from '../services/south-inventory.js?v=20261230-purchase-group-v1';
-import { southCatalog, southPages, southPreview, southStockStatus, parseSouthMinimum } from '../domain/south-statement.js?v=20261230-purchase-group-v1';
-import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261230-purchase-group-v1';
+import { currentBusinessDateTimeInputValue } from '../domain/order-business-date.js?v=20261230-tint-v1';
+import { southAccess, readSouth, saveSouth, saveSouthMinimums } from '../services/south-inventory.js?v=20261230-tint-v1';
+import { southCatalog, southPages, southPreview, southStockStatus, parseSouthMinimum } from '../domain/south-statement.js?v=20261230-tint-v1';
+import { validateSouthItems, parseSouthWorkbook, downloadSouthTemplate, exportSouthReport } from '../domain/south-inventory.js?v=20261230-tint-v1';
 
 const kinds = {receipt:'Nhập kho', issue:'Xuất kho', count:'Kiểm kê', opening:'Tồn ban đầu'};
 const help = {
-  receipt:'Cộng vào tồn hiện có. Nhập mã quy cách hoặc mã nhóm nếu cân trực tiếp bằng kg.',
-  issue:'Trừ khỏi tồn hiện có. Các mã cùng nhóm sử dụng chung số kg trong kho.',
-  count:'Đặt lại tồn thực tế theo kg. Chỉ những nhóm có trong phiếu được cập nhật.'
+  receipt:'Cộng vào tồn hiện có. Tinh màu tính theo lít, cần kiểm kê lần đầu trước khi nhập.',
+  issue:'Trừ khỏi tồn hiện có. Sơn tính theo kg, tinh màu theo lít.',
+  count:'Đặt tồn thực tế theo kg hoặc lít. Kiểm kê lần đầu sẽ bật trừ tồn tinh màu theo mã cho đơn mới. Chỉ những nhóm có trong phiếu được cập nhật.'
 };
 const modes = {stock:'Tồn kho', catalog:'Quy cách', history:'Lịch sử', report:'Báo cáo nhập xuất tồn'};
 const headings = {
-  stock:['Mã nhóm','Tên nhóm','Tồn (kg)','Tối thiểu (kg)','Trạng thái','Cập nhật','Lập phiếu'],
+  stock:['Mã nhóm','Tên nhóm','Tồn','Tối thiểu','Trạng thái','Cập nhật','Lập phiếu'],
   catalog:['Mã sản phẩm','Tên sản phẩm','Đơn vị','Kg / đơn vị','Nhóm tồn kho','Lập phiếu'],
-  history:['Ngày ghi sổ','Loại phiếu','Nhóm hàng / Quy cách','Trước (kg)','Thay đổi (kg)','Sau (kg)','Người ghi / Ghi chú'],
+  history:['Ngày ghi sổ','Loại phiếu','Nhóm hàng / Quy cách','Trước','Thay đổi','Sau','Người ghi / Ghi chú'],
   report:['Mã nhóm','Tên nhóm','Đầu kỳ','Nhập','Xuất','Điều chỉnh','Cuối kỳ']
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'})[c]);
@@ -28,20 +28,26 @@ const fmt = new Intl.NumberFormat('vi-VN', {maximumFractionDigits:4});
 const kg = n => fmt.format(n);
 const stockLabels = {negative:'Tồn âm',empty:'Hết hàng',low:'Sắp hết',ok:'Đủ hàng',unset:'Chưa đặt mức'};
 function stockBadge(row) {
+  if (row.ready === false) return '<span class="mn-badge">Chưa kiểm kê đầu kỳ</span>';
   const status = southStockStatus(row);
   return `<span class="mn-badge mn-badge-${status}">${stockLabels[status]}</span>`;
 }
 function packDetail(group, pack, measure = pack) {
-  if (pack.code === group) return `<small>Cân trực tiếp · ${kg(pack.quantity)} kg</small>`;
+  if (pack.code === group) return `<small>${kg(pack.quantity)} ${esc(measure.unit || 'kg')}</small>`;
   return `<small>${esc(pack.code)} · ${kg(pack.quantity)} ${esc(measure.unit)} × ${kg(measure.factor)} kg = ${kg(pack.quantity * measure.factor)} kg</small>`;
 }
 function reportTotal(rows, total) {
-  const label = rows.length === total ? 'Tổng cộng (kg)' : 'Tổng trang này (kg)';
+  const title = rows.length === total ? 'Tổng cộng' : 'Tổng trang này';
+  return '<tfoot>' + [...new Set(rows.map(r=>r.unit))].map(unit =>
+    reportUnit(rows.filter(row=>row.unit===unit), title+' ('+esc(unit)+')')
+  ).join('') + '</tfoot>';
+}
+function reportUnit(rows, label) {
   const cells = ['opening', 'receipts', 'issues', 'adjustment', 'closing'].map((key, index) => {
     const sum = rows.reduce((value, row) => value + Math.round(row[key] * 10000), 0);
     return amount(sum / 10000, index === 3);
   });
-  return `<tfoot><tr><td colspan="2">${label}</td>${cells.join('')}</tr></tfoot>`;
+  return `<tr><td colspan="2">${label}</td>${cells.join('')}</tr>`;
 }
 const time = new Intl.DateTimeFormat('vi-VN', {dateStyle:'short', timeStyle:'short', timeZone:'Asia/Ho_Chi_Minh'});
 const amount = (n, signed=false) => `<td class="mn-n ${n < 0 ? 'mn-minus' : signed ? 'mn-plus' : ''}">${signed && n>0 ? '+' : ''}${kg(n)}</td>`;
@@ -79,8 +85,8 @@ function mount(root) {
     <div class="mn-card">
       <div class="mn-bar mn-intro">
         <div class="mn-title">${icon('warehouse')}<div><h2>Kho Miền Nam</h2><p>${manager
-          ? 'Đơn NANO10 MN tự trừ theo quy cách của kho. Không xuất lại bằng tay cho cùng đơn.'
-          : 'Chỉ xem · Tìm theo mã hoặc tên hàng để kiểm tra số kg còn lại của từng nhóm.'}</p></div></div>
+          ? 'NANO10 MN trừ theo kg. Tinh màu chọn Miền Nam trừ theo lít sau kiểm kê đầu kỳ từng mã. Không xuất lại bằng tay cho cùng đơn.'
+          : 'Chỉ xem · Tìm theo mã hoặc tên hàng để kiểm tra số tồn còn lại của từng nhóm.'}</p></div></div>
         ${manager ? `<div class="mn-actions">
           ${button('excel','Nhập Excel','file-spreadsheet')}
           ${button('count','Kiểm kê','clipboard-check')}
@@ -108,7 +114,7 @@ function mount(root) {
         <div class="mn-actions">${manager ? button('minimums','Mức tồn tối thiểu','sliders-horizontal') : ''}${button('refresh','Làm mới','refresh-cw')}${manager ? button('export','Xuất Excel','download','primary','hidden') : ''}</div>
       </div>
       <div class="mn-alert-summary" role="status" hidden></div>
-      <p class="mn-report-note">Đơn vị kg. Tồn đầu kỳ bao gồm số dư khởi tạo. Điều chỉnh là chênh lệch khi kiểm kê.</p>
+      <p class="mn-report-note">Sơn tính theo kg, tinh màu theo lít. Tồn đầu kỳ bao gồm số dư khởi tạo. Điều chỉnh là chênh lệch khi kiểm kê.</p>
       <div class="mn-error" role="alert" hidden></div>
       <div class="mn-scroll" aria-live="polite"></div>
       <div class="mn-bar mn-pages"></div>
@@ -130,17 +136,19 @@ function mount(root) {
     }
     return f;
   };
-  const quick = i => !manager ? '' : `<td><div class="mn-quick">${button('receipt','Nhập',null,'secondary',`data-index="${i}"`)}${button('issue','Xuất',null,'secondary',`data-index="${i}"`)}${mode==='stock'?button('count','Kiểm kê',null,'secondary',`data-index="${i}"`):''}</div></td>`;
+  const quick = i => !manager ? '' : rows[i]?.ready===false
+    ? `<td>${button('count','Nhập tồn đầu',null,'secondary',`data-index="${i}"`)}</td>`
+    : `<td><div class="mn-quick">${button('receipt','Nhập',null,'secondary',`data-index="${i}"`)}${button('issue','Xuất',null,'secondary',`data-index="${i}"`)}${mode==='stock'?button('count','Kiểm kê',null,'secondary',`data-index="${i}"`):''}</div></td>`;
   function tableRow(r,i) {
-    const product = `<td><strong>${esc(r.code)}</strong></td><td>${esc(r.name)}</td>`;
-    if (mode === 'stock') return `<tr>${product}${amount(r.quantity)}
+    const product = `<td><strong>${esc(r.code)}</strong></td><td>${esc(r.name)}${mode==='catalog'?'':' · '+esc(r.unit)}</td>`;
+    if (mode === 'stock') return `<tr>${product}${r.ready===false?'<td class="mn-n">—</td>':amount(r.quantity)}
       ${r.minimum ? amount(r.minimum) : '<td class="mn-n">—</td>'}
       <td>${stockBadge(r)}</td><td>${time.format(new Date(r.updatedAt))}</td>${quick(i)}</tr>`;
     if (mode === 'catalog') return `<tr>${product}<td>${esc(r.unit)}</td>${amount(r.factor)}<td>${esc(r.groupCode)}<small>${esc(r.groupName)}</small></td>${quick(i)}</tr>`;
     if (mode === 'report') return `<tr>${product}${[r.opening,r.receipts,r.issues,r.adjustment,r.closing].map((n,j)=>amount(n,j===3)).join('')}</tr>`;
     return `<tr><td>${time.format(new Date(r.createdAt))}<small title="${esc(r.documentId)}">#${esc(r.documentId.slice(0,8))}</small></td>
       <td><strong>${kinds[r.kind]}</strong><small>${r.source==='order'?'Theo đơn hàng':r.source==='excel'?'Excel':'Trực tiếp'}</small></td>
-      <td>${esc(r.code)} — ${esc(r.name)}${(r.packs||[]).map(p=>packDetail(r.code,p)).join('')}</td>
+      <td>${esc(r.code)} — ${esc(r.name)} · ${esc(r.unit)}${(r.packs||[]).map(p=>packDetail(r.code,p)).join('')}</td>
       ${amount(r.before)}${amount(r.delta,true)}${amount(r.after)}
       <td>${esc(r.actor)}<small>${esc(r.note)}</small></td></tr>`;
   }
@@ -166,16 +174,16 @@ function mount(root) {
       if (!active() || request !== id) return;
       if (page && !data.rows.length) { page=0; return load(); }
       if (data.summary) {
-        const {products,variants,totalKg,outOfStock,negativeGroups=0,lowStock=0,configured=0} = data.summary;
+        const {products,variants,totalKg,totalLitres,unopened=0,outOfStock,negativeGroups=0,lowStock=0,configured=0} = data.summary;
         const attention = lowStock + outOfStock + negativeGroups;
-        $('.mn-stats').innerHTML = [['Tổng tồn hiện tại',kg(totalKg)+' kg',totalKg<0],['Nhóm hàng',kg(products)],['Mã quy cách',kg(variants)],['Sắp hết',kg(lowStock),lowStock>0],['Hết hàng / Tồn âm',kg(outOfStock)+' / '+kg(negativeGroups),outOfStock+negativeGroups>0]]
+        $('.mn-stats').innerHTML = [['Tổng tồn theo kg',kg(totalKg)+' kg',totalKg<0],['Tinh màu',kg(totalLitres || 0)+' lít',totalLitres<0],['Mã quy cách',kg(variants)],['Sắp hết',kg(lowStock),lowStock>0],['Hết hàng / Tồn âm',kg(outOfStock)+' / '+kg(negativeGroups),outOfStock+negativeGroups>0]]
           .map(([label,num,warning])=>`<div><span>${label}</span><strong class="${warning?'mn-minus':''}">${num}</strong></div>`).join('');
-        if (mode==='stock' && products && (attention || (manager && configured<products))) {
+        if (mode==='stock' && products && (attention || unopened || (manager && configured<products))) {
           const setup = manager && configured<products ? `${kg(products-configured)} nhóm chưa đặt mức tối thiểu.` : '';
           alertSummary.hidden = false;
           alertSummary.classList.toggle('mn-needs-stock',attention>0);
-          alertSummary.innerHTML = `<span>${attention ? `<strong>${kg(attention)} nhóm cần bổ sung trong toàn kho.</strong> ` : ''}${setup}</span>
-            ${attention ? button('attention','Xem nhóm cần bổ sung','list-filter') : button('minimums','Đặt mức','sliders-horizontal')}`;
+          alertSummary.innerHTML = `<span>${attention ? `<strong>${kg(attention)} nhóm cần bổ sung trong toàn kho.</strong> ` : ''}${setup} ${unopened ? kg(unopened)+' mã tinh màu chưa kiểm kê tồn đầu, chưa tự trừ khi bán.' : ''}</span>
+            ${attention ? button('attention','Xem nhóm cần bổ sung','list-filter') : manager ? button('minimums','Đặt mức','sliders-horizontal') : ''}`;
         }
       }
       rows = data.rows;
@@ -260,13 +268,13 @@ function openMinimums(active, done) {
   d.setAttribute('aria-labelledby','mn-min-title');
   d.innerHTML = `
     <header class="mn-bar"><div class="mn-title">${icon('sliders-horizontal')}
-      <div><h2 id="mn-min-title">Mức tồn tối thiểu</h2><p>Kho Miền Nam · Đơn vị kg</p></div>
+      <div><h2 id="mn-min-title">Mức tồn tối thiểu</h2><p>Kho Miền Nam · Mức chung chỉ áp dụng cho nhóm kg. Đặt từng mã tinh màu theo lít.</p></div>
     </div>${button('close','Đóng','x')}</header>
     <div class="mn-body">
       <p class="mn-hint">Cảnh báo khi tồn kho bằng hoặc thấp hơn mức đã đặt. Nhập 0 để tắt cảnh báo sắp hết. Tồn âm và hết hàng luôn được hiển thị.</p>
       <div class="mn-actions mn-bulk" hidden>
         <label>Mức chung (kg)<input class="form-control" name="bulk" inputmode="decimal" placeholder="Ví dụ 50"></label>
-        ${button('fill','Điền cho tất cả','copy')}
+        ${button('fill','Điền cho nhóm kg','copy')}
       </div>
       <div class="mn-min-list">Đang tải danh sách nhóm hàng…</div>
     </div>
@@ -302,16 +310,16 @@ function openMinimums(active, done) {
       try {
         const minimum=parseSouthMinimum(input.value);
         input.removeAttribute('aria-invalid');
-        cell.innerHTML=stockBadge({quantity:groups[i].quantity,minimum});
+        cell.innerHTML=stockBadge({...groups[i],minimum});
       } catch {
         invalid=true;
         input.setAttribute('aria-invalid','true');
-        cell.textContent='Kiểm tra số kg';
+        cell.textContent='Kiểm tra số lượng';
       }
     });
     const count = invalid ? 0 : changes().length;
     save.disabled=!count;
-    notice.textContent=invalid ? 'Nhập số kg không âm, tối đa 4 chữ số thập phân.' :
+    notice.textContent=invalid ? 'Nhập số lượng không âm, tối đa 4 chữ số thập phân.' :
       count ? `Đã thay đổi ${count} / ${groups.length} nhóm` : 'Chỉnh mức cảnh báo không làm thay đổi số tồn.';
   }
   async function init() {
@@ -321,9 +329,9 @@ function openMinimums(active, done) {
       groups=data.rows;
       if (!groups.length) { $('.mn-min-list').textContent='Kho chưa có nhóm hàng.'; return; }
       if (groups.some(r=>!Number.isFinite(r.minimum))) throw new Error('Máy chủ chưa trả về mức tối thiểu. Hãy tải lại trang.');
-      $('.mn-min-list').innerHTML=`<table class="mn-table">${header(['Nhóm hàng','Tồn (kg)','Tối thiểu (kg)','Trạng thái'])}
-        <tbody>${groups.map(r=>`<tr><td><strong>${esc(r.code)}</strong><small>${esc(r.name)}</small></td>
-          ${amount(r.quantity)}<td><input class="form-control" inputmode="decimal" aria-label="Mức tối thiểu ${esc(r.code)} (kg)" value="${String(r.minimum).replace('.',',')}"></td>
+      $('.mn-min-list').innerHTML=`<table class="mn-table">${header(['Nhóm hàng','Tồn','Tối thiểu','Trạng thái'])}
+        <tbody>${groups.map(r=>`<tr><td><strong>${esc(r.code)}</strong><small>${esc(r.name)} · ${esc(r.unit)}</small></td>
+          ${amount(r.quantity)}<td><input class="form-control" inputmode="decimal" aria-label="Mức tối thiểu ${esc(r.code)} (${esc(r.unit)})" value="${String(r.minimum).replace('.',',')}"></td>
           <td>${stockBadge(r)}</td></tr>`).join('')}</tbody></table>`;
       inputs=[...d.querySelectorAll('tbody input')];
       $('.mn-bulk').hidden=false;
@@ -337,7 +345,7 @@ function openMinimums(active, done) {
     const field=$('[name="bulk"]');
     try {
       const value=String(parseSouthMinimum(field.value)).replace('.',',');
-      inputs.forEach(input=>{input.value=value;});
+      inputs.forEach((input,i)=>{if(groups[i].unit!=='lít') input.value=value;});
       update();
     } catch(e) { showError(e); field.focus(); }
   };
@@ -377,7 +385,7 @@ function openDocument(action, product, active, done) {
   d.innerHTML = `
     <header class="mn-bar">
       <div class="mn-title">${icon(excel?'file-spreadsheet':'clipboard-list')}
-        <div><h2 id="mn-document-heading">${excel?'Nhập Excel':kinds[kind]} — Kho Miền Nam</h2><p>Kiểm tra số kg trước khi ghi sổ.</p></div>
+        <div><h2 id="mn-document-heading">${excel?'Nhập Excel':kinds[kind]} — Kho Miền Nam</h2><p>Kiểm tra số lượng trước khi ghi sổ.</p></div>
       </div>${button('close','Đóng','x')}
     </header>
     <div class="mn-body">
@@ -439,7 +447,7 @@ function openDocument(action, product, active, done) {
       field('unit').value = row?.unit ?? 'kg';
       const amount = Number(quantity.value.replace(',','.'));
       hint.textContent = row
-        ? `${row.groupName} · Còn ${kg(row.quantity)} kg` + (row.code===row.groupCode ? '' :
+        ? `${row.groupName} · ${row.ready===false?'Chưa kiểm kê tồn đầu':'Còn '+kg(row.quantity)+' '+(row.unit==='lít'?'lít':'kg')}` + (row.code===row.groupCode ? '' :
           ` · ${kg(row.factor)} kg/${row.unit}${amount>0?' · '+kg(row.factor*amount)+' kg':''}`)
         : !code.value ? '' : kind==='issue' ? 'Hãy chọn mã đã có trong kho.' : 'Mã mới sẽ tạo nhóm tồn theo kg.';
     }
@@ -451,7 +459,7 @@ function openDocument(action, product, active, done) {
       label: 'Danh mục miền Nam',
       getOptions: () => catalog.filter(row=>kind!=='count'||row.groupCode===row.code).map(row=>({
         value:row.code, label:row.code+' — '+row.name,
-        description:row.groupCode+' · '+(row.code===row.groupCode?'Cân trực tiếp':kg(row.factor)+' kg/'+row.unit)+' · Còn '+kg(row.quantity)+' kg',
+        description:row.groupCode+' · '+(row.code===row.groupCode?(row.unit==='lít'?'Tinh màu':'Cân trực tiếp'):kg(row.factor)+' kg/'+row.unit)+(row.ready===false?' · Chưa kiểm kê tồn đầu':' · Còn '+kg(row.quantity)+(row.unit==='lít'?' lít':' kg')),
         searchText:row.groupName+' '+row.groupCode
       }))
     });
@@ -477,16 +485,19 @@ function openDocument(action, product, active, done) {
         Object.fromEntries([...line.querySelectorAll('input')].map(e=>[e.name,e.value]))),kind);
     }
     const changes = southPreview(items,catalog,kind);
-    const net = changes.reduce((s,r)=>s+Math.round(r.delta*10000),0)/10000;
+    const net = [...new Set(changes.map(r=>r.unit))].map(unit=>{
+      const change = changes.filter(r=>r.unit===unit).reduce((s,r)=>s+Math.round(r.delta*10000),0)/10000;
+      return (change>0?'+':'')+kg(change)+' '+esc(unit);
+    }).join(' · ');
     const fresh = changes.filter(r=>r.expectedQuantity===null).length;
     const byCode = new Map(catalog.map(row=>[row.code,row]));
     const note = $('[name="note"]').value.trim();
     $('.mn-check').innerHTML = `
-      <h3>${kinds[kind]} · ${changes.length} nhóm · ${net>0?'+':''}${kg(net)} kg</h3>
-      <p class="mn-help">${kind==='count'?'Ghi đè tồn thực tế của các nhóm dưới đây. Các nhóm khác giữ nguyên.':help[kind]}${fresh?' Sẽ tạo '+fresh+' nhóm mới.':''}</p>
+      <h3>${kinds[kind]} · ${changes.length} nhóm · ${net}</h3>
+      <p class="mn-help">${kind==='count'?'Ghi tồn thực tế của các nhóm dưới đây. Mã tinh màu kiểm kê lần đầu sẽ tự trừ khi chốt đơn mới.':help[kind]}${fresh?' Sẽ tạo '+fresh+' nhóm mới.':''}</p>
       ${note?`<p>${esc(note)}</p>`:''}
-      <div class="mn-scroll"><table class="mn-table mn-preview">${header(['Nhóm hàng','Tồn cũ (kg)','Thay đổi (kg)','Tồn mới (kg)'])}
-      <tbody>${changes.map(r=>`<tr><td><strong>${esc(r.code)}</strong> — ${esc(r.name)}
+      <div class="mn-scroll"><table class="mn-table mn-preview">${header(['Nhóm hàng','Tồn cũ','Thay đổi','Tồn mới'])}
+      <tbody>${changes.map(r=>`<tr><td><strong>${esc(r.code)}</strong> — ${esc(r.name)} · ${esc(r.unit)}
         ${(r.packs||[]).map(p=>packDetail(r.code,p,byCode.get(p.code))).join('')}</td>
         ${r.expectedQuantity===null?'<td class="mn-n">Mới</td>':amount(r.expectedQuantity)}${amount(r.delta,true)}${amount(r.after)}</tr>`).join('')}</tbody></table></div>`;
     pending = {kind, source:excel?'excel':'manual', requestKey:crypto.randomUUID(), note,

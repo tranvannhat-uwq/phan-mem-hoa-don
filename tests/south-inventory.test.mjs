@@ -137,6 +137,12 @@ test('report retains grouped kg, signed count corrections, textual codes and dec
   assert.equal(data.H1.v,'Tồn cuối (kg)');
   assert.equal(data.A4.v,'TỔNG CỘNG');
   assert.equal(data.H4.v,37.8);
+  const mixed = download(lib=>report(lib,[item,{...item,code:'1300-1001 X',unit:'lít',closing:0.25}])).book.Sheets['Nhập xuất tồn'];
+  assert.equal(mixed.H1.v,'Tồn cuối');
+  assert.equal(mixed.C4.v,'kg');
+  assert.equal(mixed.H4.v,18.9);
+  assert.equal(mixed.C5.v,'lít');
+  assert.equal(mixed.H5.v,0.25);
   assert.equal(data.G4.v,-2.2);
   assert.equal(data['!autofilter'].ref,'A1:H3');
   assert.equal(book.Sheets['Kỳ báo cáo'].B3.v,'31/12/2026');

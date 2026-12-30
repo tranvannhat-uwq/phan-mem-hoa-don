@@ -7,9 +7,9 @@ import {
   dbDeletePriceListItem,
   invalidateAuthorizedPricingRevision,
   persistAuthorizedPricingCache
-} from '../services/supabase.js?v=20261230-purchase-group-v1';
-import { renderAll } from '../main.js?v=20261230-purchase-group-v1';
-import { applyActivePriceListToInvoice } from './invoice.js?v=20261230-purchase-group-v1';
+} from '../services/supabase.js?v=20261230-tint-v1';
+import { renderAll } from '../main.js?v=20261230-tint-v1';
+import { applyActivePriceListToInvoice } from './invoice.js?v=20261230-tint-v1';
 import {
   PRICE_LIST_TYPES,
   normalizePriceListType,
@@ -17,13 +17,14 @@ import {
   filterPriceListsForUser,
   isDealerPrivatePriceList,
   getApplicablePriceList,
+  getStandardPriceList,
   resolvePriceForList,
   sortPriceLists,
   parseVndInteger
-} from '../domain/pricing.js?v=20261230-purchase-group-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261230-purchase-group-v1';
+} from '../domain/pricing.js?v=20261230-tint-v1';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261230-tint-v1';
 
-import { createListPagination } from './list-pagination.js?v=20261230-purchase-group-v1';
+import { createListPagination } from './list-pagination.js?v=20261230-tint-v1';
 
 const priceMatrixPager = createListPagination('pricelists-pagination');
 const pendingChanges = new Map();
@@ -207,7 +208,12 @@ function buildEffectivePriceItems() {
   return [...byKey.values()];
 }
 
+function usesSharedTintPrice(product, priceList) {
+  return product.brand === 'Tinh màu' && priceList.id !== getStandardPriceList(state.pricelists)?.id;
+}
+
 function renderCell(product, priceList, effectivePriceItems) {
+  if (usesSharedTintPrice(product, priceList)) return '<td class="price-col price-cell">Dùng Bảng giá chung</td>';
   const key = itemKey(priceList.id, product.id);
   const directItem = getPriceItem(priceList.id, product.id);
   const pendingDelete = pendingDeletes.has(key);
@@ -569,6 +575,7 @@ export function exportPriceMatrixExcel() {
     ...products.map(product => [
       ...matrixProductCells(product),
       ...lists.map(priceList => {
+        if (usesSharedTintPrice(product, priceList)) return '';
         const resolved = resolvePriceForList({
           productId: product.id,
           priceListId: priceList.id,
@@ -584,6 +591,7 @@ export function exportPriceMatrixExcel() {
     ...products.map(product => [
       ...matrixProductCells(product),
       ...lists.map(priceList => {
+        if (usesSharedTintPrice(product, priceList)) return '';
         const resolved = resolvePriceForList({
           productId: product.id,
           priceListId: priceList.id,
@@ -766,6 +774,10 @@ async function importPriceMatrixExcel(file) {
       priceColumns.forEach(({ columnIndex, priceList }) => {
         const rawValue = row[columnIndex];
         if (rawValue === '' || rawValue === null || rawValue === undefined) return;
+        if (usesSharedTintPrice(product, priceList)) {
+          errors.push(`Dòng ${rowNumber} · ${code} chỉ nhận giá trong Bảng giá chung.`);
+          return;
+        }
         const key = itemKey(priceList.id, product.id);
         if (String(rawValue).trim().toUpperCase() === 'XOA') {
           operations.set(key, { action: 'delete', priceListId: priceList.id, productId: product.id });

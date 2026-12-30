@@ -65,6 +65,7 @@ export function normalizeOrderItemForEditing(item = {}, products = [], index = 0
     packagingName: item.packagingName || item.package || product.packagingName || product.packageType || '',
     packageWeight: item.weightOrVolume ?? item.packageWeight ?? product.packageWeight ?? '',
     unitName: item.unitName || item.packageWeightUnit || product.packageWeightUnit || '',
+    ...(['TN', 'MN'].includes(item.tintWarehouse) ? { tintWarehouse: item.tintWarehouse } : {}),
     colorCode: item.colorCode || '',
     ...(/^[PTDA]$/.test(item.southBase) ? { southBase: item.southBase } : {}),
     colorPercent: finiteNumber(item.colorPercent, 0),

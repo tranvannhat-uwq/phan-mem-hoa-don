@@ -1,22 +1,22 @@
-import { customerSaveIssue, showCustomerNotice } from './customer-notice.js?v=20261230-purchase-group-v1';
+import { customerSaveIssue, showCustomerNotice } from './customer-notice.js?v=20261230-tint-v1';
 import { state } from '../state.js';
 import { showToast, formatCurrency, formatNumber, formatPhoneNumber, safeCreateIcons, getColorPercentFromCode, calculateColorMarkedUpPrice, isSameUser, getProvinceNameByCode, PROVINCES, makeSelectSearchable, docSoTienBangChu, getUserCompanyId, getRevenueAttributes, getBrandById, getBrandName, getCompanyName, getCustomerName, getUserById, getUserDisplayName, getPricelistName } from '../utils.js';
-import { dbSaveOrder, dbCreateQuickCustomer, dbFindCustomersByPhone, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261230-purchase-group-v1';
-import { renderAll, switchTab } from '../main.js?v=20261230-purchase-group-v1';
-import { populatePricelistsDropdowns } from './pricelists.js?v=20261230-purchase-group-v1';
-import { generateUniqueCustomerCode } from './customers.js?v=20261230-purchase-group-v1';
-import { addCashbookTransaction } from './so_quy.js?v=20261230-purchase-group-v1';
-import { getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261230-purchase-group-v1';
+import { dbSaveOrder, dbCreateQuickCustomer, dbFindCustomersByPhone, dbConfirmOrder, dbAmendOrder, dbFetchOrderDebtSnapshot, dbLoadCustomerAssignedPricing, dbRefreshCustomerFinancialState, dbRefreshOrderById, dbSearchInvoiceCustomers, dbFetchInvoiceCustomerDetail, dbSearchInvoiceProducts, dbFetchInvoiceProductFamily, cacheOrdersLocally, cacheCustomersLocally, isCloudActive, dbSyncOrderServerTime } from '../services/supabase.js?v=20261230-tint-v1';
+import { renderAll, switchTab } from '../main.js?v=20261230-tint-v1';
+import { populatePricelistsDropdowns } from './pricelists.js?v=20261230-tint-v1';
+import { generateUniqueCustomerCode } from './customers.js?v=20261230-tint-v1';
+import { addCashbookTransaction } from './so_quy.js?v=20261230-tint-v1';
+import { getStandardPriceList, getApplicablePriceList, resolveCustomerProductPrice, normalizePriceListType, PRICE_LIST_TYPES, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer, isDealerPrivatePriceList, isUsableResolvedPrice, shouldOverrideWithGlobalCustomerPriceList } from '../domain/pricing.js?v=20261230-tint-v1';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
-import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261230-purchase-group-v1';
-import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261230-purchase-group-v1';
-import { chargeCustomerDebt, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261230-purchase-group-v1';
+import { isPrintOnlyPriceList, parseInvoicePercent, requiresOrderSaveApproval, sanitizeInvoicePercentInput, supportsInvoiceLineDiscount } from '../domain/invoice-discount.js?v=20261230-tint-v1';
+import { buildProductFamilies, buildVariantSnapshot, normalizeCatalogText, searchProductFamilies, shouldAutoSelectVariant, variantSpecification } from '../domain/product-catalog.js?v=20261230-tint-v1';
+import { chargeCustomerDebt, getOrderOutstandingAmount } from '../domain/customer-debt.js?v=20261230-tint-v1';
 import { getOrderDisplayCode } from '../domain/order-display.js';
-import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime, formatOrderBusinessDateTime } from '../domain/order-business-date.js?v=20261230-purchase-group-v1';
-import { reorderOrderItems } from '../domain/order-edit.js?v=20261230-purchase-group-v1';
-import { inferSouthBase, southOrderBase } from '../domain/south-order-base.js?v=20261230-purchase-group-v1';
-import { isActiveUser } from '../domain/user-status.js?v=20261230-purchase-group-v1';
-import { checkOrderBrands } from '../domain/order-brand.js?v=20261230-purchase-group-v1';
+import { canAdjustOrderBusinessDate, currentBusinessDateTimeInputValue, resolveOrderBusinessDateTimeForSave, getOrderServerTime, formatOrderBusinessDateTime } from '../domain/order-business-date.js?v=20261230-tint-v1';
+import { reorderOrderItems } from '../domain/order-edit.js?v=20261230-tint-v1';
+import { inferSouthBase, southOrderBase } from '../domain/south-order-base.js?v=20261230-tint-v1';
+import { isActiveUser } from '../domain/user-status.js?v=20261230-tint-v1';
+import { checkOrderBrands } from '../domain/order-brand.js?v=20261230-tint-v1';
 
 let currentOrderToPrint = null;
 let printRequest = 0;
@@ -274,8 +274,19 @@ function getOrderItemSpecification(item) {
   return directParts.join(' ').trim() || 'N/A';
 }
 
+const isTint = item => (item?.product?.brand || item?.brand) === 'Tinh màu';
+
 function resolveProductPrice(product) {
   const productId = getProductId(product);
+  if (isTint(product)) {
+    const lists = state.allPricelists?.length ? state.allPricelists : state.pricelists;
+    const common = getStandardPriceList(lists);
+    const resolved = resolveCustomerProductPrice({
+      productId, requestedPriceListId: common?.id, priceLists: common ? [common] : [],
+      priceListItems: state.allPriceListItems?.length ? state.allPriceListItems : state.priceListItems
+    });
+    return resolved.price > 0 ? resolved : { ...resolved, status: 'missing', price: null };
+  }
   const selectedId = document.getElementById('invoice-pricelist-select')?.value || '';
   const customer = state.activeCustomerId ? state.customers.find(c => c.id === state.activeCustomerId) : null;
   if (selectedId === 'retail') {
@@ -465,7 +476,7 @@ function getInvoiceProductFamilies(productsOverride = null) {
       const brand = getBrandById(product.brandId) || getBrandById(product.brand);
       const name = normalizeCatalogText(brand?.name || product.brand);
       const isFestiva = ['festivanano', 'festiva'].includes(name.replace(/\s/g, ''));
-      return isFestiva || (selectedBrand && brand?.id === selectedBrand.id) || name === selectedName;
+      return isFestiva || name === 'tinh mau' || (selectedBrand && brand?.id === selectedBrand.id) || name === selectedName;
     });
   }
   return buildProductFamilies(variants);
@@ -792,7 +803,7 @@ export function applyActivePriceListToInvoice() {
   
   state.invoiceItems.forEach((item, index) => {
     item.discountPercent = getActiveInvoiceDiscount(item.brand);
-    if (item.priceSource === 'manual_override' && isManualInvoicePriceMode()) return;
+    if (!isTint(item) && item.priceSource === 'manual_override' && isManualInvoicePriceMode()) return;
     const resolved = resolveProductPrice(item.product);
     if (resolved.source === 'manual_override') {
       item.priceSource = 'manual_override';
@@ -836,6 +847,14 @@ export function applyActivePriceListToInvoice() {
 }
 
 function southBaseControl(item, index, isReadOnly) {
+  if (isTint(item)) {
+    return `<label class="invoice-south-base">Kho xuất *
+      <select class="item-tint-warehouse" required aria-label="Kho xuất tinh màu dòng ${index + 1}" ${isReadOnly ? 'disabled' : ''}>
+        <option value="">Chọn kho</option>
+        <option value="TN" ${item.tintWarehouse === 'TN' ? 'selected' : ''}>Thái Nguyên</option>
+        <option value="MN" ${item.tintWarehouse === 'MN' ? 'selected' : ''}>Miền Nam</option>
+      </select></label>`;
+  }
   const base = southOrderBase(item);
   if (!base || (isReadOnly && !item.southBase)) return '';
   return `<label class="invoice-south-base" title="Bây trừ tồn Kho Miền Nam. Khi đổi mã màu, kiểm tra lại bây trước khi chốt đơn.">
@@ -890,7 +909,7 @@ export function renderInvoiceTable() {
     const disabledAttr = isReadOnly ? 'disabled' : '';
 
     const effectiveUnitPrice = Math.round((item.price || 0) * (1 - (item.discountPercent || 0) / 100));
-    const adjustmentCellHtml = manualPriceMode
+    const adjustmentCellHtml = manualPriceMode && !isTint(item)
       ? `<input type="text" class="form-control-inline item-manual-price" value="${formatNumber(item.unitPrice ?? item.listPrice ?? item.price ?? 0)}" title="Nhập đơn giá gốc; phụ thu màu được cộng tự động" style="width: 80px; text-align: right;" ${disabledAttr}>`
       : showLineDiscount
         ? `<span class="invoice-market-unit-price" title="Giá trước chiết khấu">${formatNumber(item.price || 0)}</span>`
@@ -898,7 +917,7 @@ export function renderInvoiceTable() {
 
     // Kiểm tra sản phẩm sơn lót hoặc bột bả (loại trừ trường hợp sơn giả đá)
     const nameLower = productName.toLowerCase();
-    const isPrimerOrPutty = (nameLower.includes('lót') || nameLower.includes('bả')) && !nameLower.includes('giả đá');
+    const isPrimerOrPutty = isTint(item) || (nameLower.includes('lót') || nameLower.includes('bả')) && !nameLower.includes('giả đá');
     if (isPrimerOrPutty) {
       item.colorCode = '';
       item.colorPercent = 0;
@@ -937,14 +956,14 @@ export function renderInvoiceTable() {
           </span>
         </td>
         <td style="text-align: right;">
-          <input type="number" class="form-control-inline item-quantity" value="${item.quantity}" min="1" style="width: 55px; text-align: center; font-weight: 600;" ${disabledAttr}>
+          <input type="number" class="form-control-inline item-quantity" value="${item.quantity}" ${isTint(item) ? 'min="0.0001" step="0.0001"' : 'min="1"'} style="width: 70px; text-align: center; font-weight: 600;" ${disabledAttr}>
         </td>
         <td style="text-align: center;">
           ${adjustmentCellHtml}
         </td>
         ${showLineDiscount ? `
         <td style="text-align: center;">
-          <input type="number" class="form-control-inline item-discount" value="${Number(item.discountPercent || 0)}" min="0" max="100" step="0.01" style="width: 72px; text-align: center; font-weight: 600;" ${disabledAttr}>
+          <input type="number" class="form-control-inline item-discount" value="${Number(item.discountPercent || 0)}" min="0" max="100" step="0.01" ${isTint(item) ? 'disabled' : ''} style="width: 72px; text-align: center; font-weight: 600;" ${disabledAttr}>
         </td>` : ''}
         <td>
           <input type="text" class="form-control-inline item-notes" value="${item.notes}" placeholder="VD: Màu pha đậm..." style="width: 100%; font-size: 0.75rem;" ${disabledAttr}>
@@ -984,6 +1003,10 @@ export function renderInvoiceTable() {
   };
 
   // Gán sự kiện cho các ô nhập liệu trong bảng
+  tableBody.querySelectorAll('.item-tint-warehouse').forEach(select => {
+    const item = state.invoiceItems[Number(select.closest('tr').dataset.index)];
+    select.addEventListener('change', () => { item.tintWarehouse = select.value; });
+  });
   tableBody.querySelectorAll('.item-south-base').forEach(select => {
     const row = select.closest('tr');
     const item = state.invoiceItems[Number(row.dataset.index)];
@@ -1023,8 +1046,12 @@ export function renderInvoiceTable() {
     input.addEventListener('change', (e) => {
       const row = e.target.closest('tr');
       const idx = parseInt(row.getAttribute('data-index'));
-      let qty = parseInt(e.target.value);
-      if (isNaN(qty) || qty < 1) qty = 1;
+      const tint = isTint(state.invoiceItems[idx]);
+      let qty = tint ? Number(e.target.value) : parseInt(e.target.value);
+      if (tint && (!(qty > 0) || Number(qty.toFixed(4)) !== qty)) {
+        showToast('Nhập số lít lớn hơn 0, tối đa 4 chữ số thập phân.', 'warning');
+        qty = state.invoiceItems[idx].quantity;
+      } else if (!tint && (isNaN(qty) || qty < 1)) qty = 1;
       e.target.value = qty; // Cập nhật lại giá trị hiển thị trên ô nhập
       state.invoiceItems[idx].quantity = qty;
       
@@ -1351,6 +1378,12 @@ export function compileActiveOrder(customerOverride = null) {
     showToast('Vui lòng chọn ít nhất một sản phẩm vào hóa đơn!', 'danger');
     return null;
   }
+  const missingWarehouse = state.invoiceItems.findIndex(item => isTint(item) && !['TN','MN'].includes(item.tintWarehouse));
+  if (missingWarehouse >= 0) {
+    showToast(`Hãy chọn kho xuất cho tinh màu ở dòng ${missingWarehouse + 1}.`, 'danger');
+    document.querySelector(`tr[data-index="${missingWarehouse}"] .item-tint-warehouse`)?.focus();
+    return null;
+  }
   const missingPriceItem = state.invoiceItems.find(item => {
     const unitPrice = item.unitPrice ?? item.price;
     return item.priceSource === 'missing' || !Number.isFinite(Number(unitPrice)) || Number(unitPrice) < 0;
@@ -1536,6 +1569,7 @@ export function compileActiveOrder(customerOverride = null) {
       specificationSnapshot: snapshot.specificationSnapshot,
       colorCode: item.colorCode || '',
       ...(southBase ? { southBase } : {}),
+      ...(isTint(item) ? { tintWarehouse: item.tintWarehouse } : {}),
       colorPercent: item.colorPercent || 0,
       quantity: item.quantity,
       discountPercent: item.discountPercent,
@@ -2575,7 +2609,7 @@ export async function renderAndPrintOrder(order, type = 'retail') {
       else if (pkg === 'Tui') pkg = 'Túi';
       else if (pkg === 'Bo') pkg = 'Bộ';
       
-      const qty = parseInt(item.quantity) || 0;
+      const qty = Number(item.quantity) || 0;
       totalQty += qty;
       if (qty > 0) {
         totals[pkg] = (totals[pkg] || 0) + qty;
@@ -2611,7 +2645,7 @@ export async function renderAndPrintOrder(order, type = 'retail') {
               <td style="text-align: center; font-weight: bold; font-size: 14pt;">${item.colorCode || ''}</td>
               <td style="text-align: center;">${specification}</td>
               <td style="text-align: center; font-weight: bold; font-size: 14pt;">${item.quantity}</td>
-              <td style="font-size: 13pt; font-weight: 500;">${item.notes || ''}</td>
+              <td style="font-size: 13pt; font-weight: 500;">${item.tintWarehouse ? '<b>Kho ' + (item.tintWarehouse === 'MN' ? 'Miền Nam' : 'Thái Nguyên') + '</b><br>' : ''}${item.notes || ''}</td>
             </tr>
           `;
         }).join('')}
