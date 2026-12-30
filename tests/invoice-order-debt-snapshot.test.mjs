@@ -19,8 +19,11 @@ test('agent invoice reads only the server-owned statement and fails closed when 
   assert.doesNotMatch(invoice, /oldDebt\s*=\s*newDebt\s*-\s*getOrderOutstandingAmount\(order\)/);
   assert.match(service, /export async function dbFetchOrderDebtSnapshot/);
   assert.match(service, /rpc\('rpc_customer_debt_statement',[\s\S]{0,180}p_customer_id: customerId,[\s\S]{0,100}p_order_id: orderId/);
-  assert.match(service, /await fetchCustomerDebtRows\(customerId, orderId\)/);
-  assert.doesNotMatch(service, /rpc_get_order_debt_snapshot/);
+  const rpc = read('migrations/0161_invoice_running_debt.sql');
+  assert.match(rpc,/public\.rpc_customer_debt_statement\(p_customer_id,p_order_id\)/);
+  assert.doesNotMatch(rpc,/debt_before_snapshot|debt_after_snapshot|SECURITY DEFINER/i);
+  assert.match(service, /client\.rpc\('rpc_get_order_debt_snapshot'/);
+  assert.match(service, /data\?\.basis !== 'statement_v2'/);
   assert.doesNotMatch(service, /export async function dbFetchOrderDebtSnapshot[\s\S]{0,1800}\.from\(tableCustomerDebtTransactionsName\)/);
   assert.doesNotMatch(service, /export async function dbFetchOrderDebtSnapshot[\s\S]{0,1800}rebuildOrderDebtSnapshot/);
 });

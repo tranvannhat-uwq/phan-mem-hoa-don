@@ -242,12 +242,13 @@ export function projectEffectiveCustomerDebtHistory(history = []) {
       target.debtChange = effectiveChange;
       target.amount = Math.abs(effectiveChange);
       target.debtAfter = toDebtAmount(amendment.debtAfter ?? amendment.balance_after);
-      if (type !== 'order_amend') target.date = amendment.date || target.date;
+      const editsInvoice = type === 'order_amend' || type === 'sale_payment_amend';
+      if (!editsInvoice) target.date = amendment.date || target.date;
       // A date-only amendment is metadata, not a new financial event. Keep
       // the original posting position so changing the voucher date cannot
       // move an old payment above newer transactions and break the visible
       // running-balance sequence.
-      if (type !== 'order_amend' && amendmentChange !== 0) {
+      if (!editsInvoice && amendmentChange !== 0) {
         target.postedAt = getCustomerDebtPostingDate(amendment) || getCustomerDebtPostingDate(target);
       }
       // Alias the hidden delta to its visible target so a later amendment can

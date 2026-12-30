@@ -166,7 +166,8 @@ const migrationNames = [
   '0157_allow_unassigned_multi_brand.sql',
   '0158_south_stock_minimum.sql',
   '0159_profile_login_sync.sql',
-  '0160_dashboard_top_skus.sql'
+  '0160_dashboard_top_skus.sql',
+  '0161_invoice_running_debt.sql'
 ];
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const standaloneWarehouseMigrations = new Set(['0085', '0086', '0087']);

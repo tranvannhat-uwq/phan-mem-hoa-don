@@ -1,6 +1,6 @@
 import { state } from '../state.js';
 import { withAuthTimeout } from '../domain/auth-timeout.js';
-import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261228-topsku-v1';
+import { setOrderServerTime, getOrderServerTime, orderWeekWindow } from '../domain/order-business-date.js?v=20261230-debt-v2';
 import { normalizeCustomerPhone } from '../domain/customer-query.js';
 import { normalizeNewCustomerPriceListId } from '../domain/customer-creation.js';
 import { fetchCustomerOrderWindow } from '../domain/customer-order-window.js';
@@ -8,16 +8,16 @@ import { createApplicationEgressReporter } from '../domain/application-egress.js
 import { COMPANY_SUPABASE_URL, COMPANY_SUPABASE_KEY, defaultProducts } from '../config.js';
 import { showToast, updateDbStatusUI, isSameUser, getRevenueAttributes, getBrandById } from '../utils.js';
 import { rawMaterialsSeed } from '../components/goods_seed.js';
-import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261228-topsku-v1';
-import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261228-topsku-v1';
+import { normalizePriceListType, filterPriceListsForUser, canUserViewPriceList, canUserUsePriceListForCustomer } from '../domain/pricing.js?v=20261230-debt-v2';
+import { isPrintOnlyPriceList } from '../domain/invoice-discount.js?v=20261230-debt-v2';
 import { collectAllPages } from '../domain/pagination.js';
 import { createListReader } from './list-delta.js';
-import { createEgressMeter } from '../domain/egress-metrics.js?v=20261228-topsku-v1';
-import { effectiveInvoiceDebt, getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261228-topsku-v1';
-import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261228-topsku-v1';
-import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261228-topsku-v1';
+import { createEgressMeter } from '../domain/egress-metrics.js?v=20261230-debt-v2';
+import { getCustomerDebtPostingDate, mergeCustomerDebtHistory } from '../domain/customer-debt.js?v=20261230-debt-v2';
+import { purgeGhostCustomerReceipts } from '../domain/cashbook.js?v=20261230-debt-v2';
+import { loadAuthorizedPricingCache, saveAuthorizedPricingCache } from './pricing-cache.js?v=20261230-debt-v2';
 import { clearRetainedHistoryCaches, openingDebtRow } from '../domain/data-retention.js';
-import { prepareStagedRetentionBackup } from './retention-download.js?v=20261228-topsku-v1';
+import { prepareStagedRetentionBackup } from './retention-download.js?v=20261230-debt-v2';
 
 export let supabaseClient = null;
 export let isCloudActive = false;
@@ -6162,12 +6162,27 @@ export async function dbAdjustCustomerDebt(customerId, newDebt, description, _cr
 
 // --- BỘ LỌC VÀ PHÂN TRANG HIỆU NĂNG CAO (SERVER-SIDE PAGINATION & LAZY LOADING) ---
 
-// The at-issue snapshot can predate a correction to an earlier invoice.
+// Fetch a fresh, statement-derived balance even when reprinting the same order.
+// Older deployments returned the at-issue snapshot under the same RPC name.
 export async function dbFetchOrderDebtSnapshot(orderId, customerId) {
-  if (!isCloudActive || !supabaseClient || !orderId || !customerId) return null;
+  const client = supabaseClient;
+  const user = state.currentUser;
+  const epoch = state.retentionEpoch;
+  if (!isCloudActive || !client || !user || !orderId || !customerId) return null;
+  const scope = invoiceSearchActorScope();
   try {
-    const { invoice, ledgerRows, returnDocuments, customerRow } = await fetchCustomerDebtRows(customerId, orderId);
-    return effectiveInvoiceDebt(invoice, ledgerRows.map(mapCustomerDebtTransaction), returnDocuments, customerRow.debt);
+    const { data, error } = await client.rpc('rpc_get_order_debt_snapshot', {
+      p_order_id: orderId, p_customer_id: customerId
+    });
+    if (error) throw error;
+    if (!isCloudActive || client !== supabaseClient || user !== state.currentUser
+        || scope !== invoiceSearchActorScope() || epoch !== state.retentionEpoch
+        || data?.basis !== 'statement_v2' || data.orderId !== orderId || data.customerId !== customerId
+        || !data.ledgerId || !Number.isFinite(Date.parse(data.postedAt))
+        || ![data.debtBefore, data.debtAfter, data.currentDebt, data.amount, data.paid].every(Number.isSafeInteger)
+        || data.paid < 0 || data.amount < data.paid
+        || data.debtBefore + (data.amount - data.paid) !== data.debtAfter) return null;
+    return data;
   } catch (error) {
     console.warn('Could not verify invoice debt:', error);
     return null;

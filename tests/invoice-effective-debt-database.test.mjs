@@ -15,6 +15,10 @@ function browser(db) {
     isCloudActive: true, invoiceSearchActorScope: () => 'admin', effectiveInvoiceDebt, openingDebtRow,
     console: { warn() {}, error() {} }, writeCustomerCache() {},
     supabaseClient: { async rpc(name, params) {
+      if (name === 'rpc_get_order_debt_snapshot') {
+        return {data:await scalar(db,'SELECT public.rpc_get_order_debt_snapshot($1,$2) AS value',
+          [params.p_order_id,params.p_customer_id])};
+      }
       assert.equal(name, 'rpc_customer_debt_statement');
       const data = await scalar(db, 'SELECT public.rpc_customer_debt_statement($1,$2) AS value',
         [params.p_customer_id, params.p_order_id]);
@@ -50,7 +54,7 @@ test('interleaved invoice corrections carry forward to the next sale without inc
       [await orderCommand(price)])).order.id;
     const amend = async (orderId, price) => scalar(db, 'SELECT public.rpc_amend_order($1, $2::jsonb, $3) AS value',
       [orderId, await orderCommand(price), 'Synthetic invoice correction']);
-    const originalSnapshot = orderId => scalar(db,
+    const invoiceBalance = orderId => scalar(db,
       'SELECT public.rpc_get_order_debt_snapshot($1, $2) AS value', [orderId, customerId]);
     const getLedger = async () => {
       const { rows } = await db.query(`SELECT * FROM public.customer_debt_transactions
@@ -61,7 +65,7 @@ test('interleaved invoice corrections carry forward to the next sale without inc
 
     const first = await confirm(26_054_611);
     const second = await confirm(6_585_235);
-    assert.deepEqual(pair(await originalSnapshot(second)), [27_524_709, 34_109_944]);
+    assert.deepEqual(pair(await print(second)), [27_524_709, 34_109_944]);
     await amend(second, 6_783_311);
     await amend(first, 23_171_389);
     await amend(second, 5_690_738);
@@ -70,8 +74,10 @@ test('interleaved invoice corrections carry forward to the next sale without inc
     // Amending the second sale updates its amount but retains its original opening balance.
     // Both invoices must follow the effective statement without editing the raw postings.
     const assertBalances = async expectedDebt => {
-      const snapshot = await originalSnapshot(second);
-      assert.deepEqual(pair(snapshot), [27_524_709, 32_122_874]);
+      const snapshot = await invoiceBalance(second);
+      assert.deepEqual(pair(snapshot), [24_641_487, 29_239_652]);
+      const issued = await scalar(db,'SELECT jsonb_build_array(debt_before_snapshot,debt_after_snapshot) AS value FROM public.orders WHERE id=$1',[second]);
+      assert.deepEqual(issued,[27_524_709,32_122_874]);
       assert.equal(snapshot.currentDebt, expectedDebt);
       const ledger = await getLedger();
       assert.deepEqual(ledger.filter(row => row.transactionType === 'order_amend')
@@ -94,12 +100,14 @@ test('interleaved invoice corrections carry forward to the next sale without inc
       await db.exec("RESET ROLE; INSERT INTO public.customers(id,code,name,managed_by) VALUES ('other','OTHER','Other','elsewhere')");
       await asActor(db,saleId);
       assert.deepEqual(pair(await print(second)), [24_641_487, 29_239_652]);
+      assert.equal(await app.dbFetchOrderDebtSnapshot(second,'other'), null);
       await assert.rejects(app.fetchCustomerDebtRows('other'), /unavailable/);
       await assert.rejects(app.fetchCustomerDebtRows(customerId,'nonexistent'), /no rows/);
       await asActor(db,accountingId);
       assert.deepEqual(pair(await print(second)), [24_641_487, 29_239_652]);
       await assert.rejects(app.fetchCustomerDebtRows('other',second), /no rows/);
       await db.exec('RESET ROLE; SET ROLE anon');
+      await assert.rejects(invoiceBalance(second), /permission denied/);
       await assert.rejects(app.fetchCustomerDebtRows(customerId), /permission denied/);
       await asActor(db,adminId);
     });
@@ -110,7 +118,7 @@ test('interleaved invoice corrections carry forward to the next sale without inc
 
     await t.test('cancelling the earlier amended invoice restores the opening balance for the next sale', async () => {
       await scalar(db, 'SELECT public.rpc_cancel_order($1, $2) AS value', [first, 'Synthetic cancellation']);
-      const snapshot = await originalSnapshot(second);
+      const snapshot = await invoiceBalance(second);
       assert.equal(snapshot.currentDebt, 5_068_263);
       const ledger = await getLedger();
       const history = buildCustomerDebtDisplayHistory(ledger, snapshot.currentDebt);
@@ -126,7 +134,62 @@ test('interleaved invoice corrections carry forward to the next sale without inc
   }
 });
 
-test('print rejects incomplete, duplicate, stale or incorrectly scoped ledger responses', async () => {
+test('accounting reprints the untouched second invoice after reducing and increasing only the first', async () => {
+  const db = await buildRetentionDatabase();
+  try {
+    await asActor(db,accountingId);
+    const customerId = 'retention-customer';
+    const command = quantity => JSON.stringify({customerId, pricelistId:'retention-prices',
+      idempotencyKey:randomUUID(), items:[{variantId:'retention-sku',quantity}]});
+    const confirm = async qty => (await scalar(db, 'SELECT rpc_confirm_order($1::jsonb) AS value', [command(qty)])).order.id;
+    const first = await confirm(10);
+    const second = await confirm(4);
+    const app = browser(db);
+    const check = async expected => {
+      const row = await app.dbFetchOrderDebtSnapshot(second,customerId);
+      assert.deepEqual([row.debtBefore,row.debtAfter,row.amount,row.currentDebt], [expected,expected+400,400,expected+400]);
+    };
+    await check(1000);
+    for (const qty of [8,15]) {
+      await scalar(db,'SELECT rpc_amend_order($1,$2::jsonb,$3) AS value',[first,command(qty),'Correct first order quantity']);
+      await check(qty*100);
+    }
+    assert.equal(await scalar(db,'SELECT debt_after_snapshot::int AS value FROM orders WHERE id=$1',[second]),1400);
+  } finally {
+    await db.close();
+  }
+});
+
+test('the print client rejects legacy snapshots, malformed amounts and stale responses', async () => {
+  const snapshot = {basis:'statement_v2',customerId:'c',orderId:'o',ledgerId:'d',postedAt:'2026-12-21T01:00:00Z',
+    amount:200,paid:50,debtBefore:-10,debtAfter:140,currentDebt:10};
+  const print = (patch, onRequest = () => {}) => {
+    const app = browser();
+    app.supabaseClient.rpc = async () => {
+      onRequest(app);
+      return {data:{...snapshot,...patch}};
+    };
+    return app.dbFetchOrderDebtSnapshot('o','c');
+  };
+  assert.deepEqual(await print({}),snapshot);
+  for (const patch of [{basis:'order_transaction_v1'},{customerId:'a'},{orderId:'b'},{ledgerId:null},
+    {postedAt:'bad'},{amount:'200'},{debtAfter:139},{currentDebt:null},{paid:-1,debtAfter:191}]) {
+    assert.equal(await print(patch),null);
+  }
+  assert.equal(await print({},app => { app.state.retentionEpoch = 5; }),null);
+  assert.equal(await print({},app => { app.state.currentUser = null; }),null);
+});
+
+test('a later correction of payment on invoice one stays at the original invoice', () => {
+  const first = {id:'a',orderId:'first',transactionType:'order',debtChange:100,postedAt:'2026-12-21T01:00:00Z'};
+  const rows = buildCustomerDebtDisplayHistory([first,
+    {...first,id:'b',orderId:'second',postedAt:'2026-12-21T02:00:00Z'},
+    {...first,id:'a1',transactionType:'sale_payment_amend',debtChange:-20,postedAt:'2026-12-21T03:00:00Z'}
+  ],180);
+  assert.deepEqual(rows.map(r => [r.orderId,r.debtBefore,r.debtAfter]),[['first',0,80],['second',80,180]]);
+});
+
+test('customer statement rejects incomplete, duplicate and incorrectly scoped ledger responses', async () => {
   const app = browser();
   const cid = 'retention-customer';
   const invoice = { id: 'sale', customer_id: cid, status: 'settled', total_payable: 100, shipping_fee_amount: 30, paid_amount: 10 };
@@ -138,7 +201,10 @@ test('print rejects incomplete, duplicate, stale or incorrectly scoped ledger re
       afterRequest();
       return {data: {...data, ...patch}};
     };
-    return app.dbFetchOrderDebtSnapshot(invoice.id, cid);
+    try {
+      const {invoice:order,ledgerRows,returnDocuments,customerRow} = await app.fetchCustomerDebtRows(cid,invoice.id);
+      return effectiveInvoiceDebt(order,ledgerRows.map(app.mapCustomerDebtTransaction),returnDocuments,customerRow.debt);
+    } catch { return null; }
   };
   const valid = await print();
   assert.deepEqual([valid.debtBefore, valid.debtAfter, valid.amount, valid.paid], [-50, 70, 130, 10]);
